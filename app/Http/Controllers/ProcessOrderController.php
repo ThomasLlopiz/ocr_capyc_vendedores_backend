@@ -246,27 +246,31 @@ class ProcessOrderController extends Controller
         return 'OCC-' . str_pad((string) $next, 6, '0', STR_PAD_LEFT);
     }
 
-    private function generateOrderNumber($filial)
+    private function generateOrderNumber($filial): string
     {
-        $maxTotvs = DB::connection('totvs')
+        $filial = trim((string) $filial);
+
+        $maximoPorFilial = fn(string $conexion) => DB::connection($conexion)
             ->table('sc5010')
             ->where('c5_filial', $filial)
             ->where('r_e_c_d_e_l_', 0)
-            ->max(DB::raw("CAST(c5_num AS INTEGER)"));
+            ->whereRaw("TRIM(c5_num) ~ '^[0-9]+$'");
 
-        $maxLocal = DB::connection('ocr_capyc_vendedores')
-            ->table('sc5010')
-            ->where('c5_filial', $filial)
-            ->where('r_e_c_d_e_l_', 0)
-            ->max(DB::raw("CAST(c5_num AS INTEGER)"));
+        $maxTotvs = $maximoPorFilial('totvs')
+            ->max(DB::raw('CAST(TRIM(c5_num) AS BIGINT)'));
 
-        $maxTotvs = (int) $maxTotvs;
-        $maxLocal = (int) $maxLocal;
-        $max = max($maxTotvs, $maxLocal);
-        $next = $max + 1;
-        return str_pad((string) $next, 6, '0', STR_PAD_LEFT);
+        $local = $maximoPorFilial('ocr_capyc_vendedores');
+
+        if ($filial === '010104') {
+            // Registros locales identificados como fuera de la serie de Flexo.
+            $local->whereNotIn('c5_num', ['603398', '603399']);
+        }
+
+        $maxLocal = $local->max(DB::raw('CAST(TRIM(c5_num) AS BIGINT)'));
+        $siguiente = max((int) $maxTotvs, (int) $maxLocal) + 1;
+
+        return str_pad((string) $siguiente, 6, '0', STR_PAD_LEFT);
     }
-
     public function updateOrder(Request $request, $orderNumber)
     {
 
