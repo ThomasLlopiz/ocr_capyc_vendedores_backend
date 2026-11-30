@@ -25,7 +25,7 @@ return [
             'database' => env('DADOSPRO_DB_DATABASE', 'dadospro2310'),
             'username' => env('DADOSPRO_DB_USERNAME', 'postgres'),
             'password' => env('DADOSPRO_DB_PASSWORD', 'Capyc.1234'),
-            'charset' => 'utf8',
+            'charset' => 'WIN1252',     // ← AGREGAR ESTO
             'prefix' => '',
             'schema' => 'public',
         ],

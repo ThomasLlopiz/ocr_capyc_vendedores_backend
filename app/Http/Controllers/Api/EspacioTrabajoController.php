@@ -8,6 +8,7 @@ use App\Models\DocumentoOcr;
 use App\Services\DespachadorOcr;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use App\Helpers\Totvs;
 
 class EspacioTrabajoController extends Controller
 {
@@ -451,6 +452,8 @@ class EspacioTrabajoController extends Controller
                 })
                 ->orderBy('b1_cod')
                 ->get();
+            $products = Totvs::collection($products);
+
 
             // Preservar elección previa del operador si el candidato sigue existiendo
             $prevB1Cod = trim((string) ($item['b1_cod'] ?? ''));

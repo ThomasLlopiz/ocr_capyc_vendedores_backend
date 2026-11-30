@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use App\Helpers\Totvs;
 
 class ProcessOrderController extends Controller
 {
@@ -31,6 +32,7 @@ class ProcessOrderController extends Controller
         if (empty($articulos)) {
             return response()->json(['error' => 'No articles provided'], 400);
         }
+
         $vendedor = $request->input('c5_vend1');
         $c5_naturez = trim((string) $request->input('c5_naturez', 'ENVASES'));
         $c5_tabela = $request->input('c5_tabela');
@@ -64,6 +66,9 @@ class ProcessOrderController extends Controller
             if (!$client) {
                 return response()->json(['error' => 'Client not found'], 404);
             }
+
+            // Convertir WIN1252 → UTF-8 para campos de texto de TOTVS
+            $client = Totvs::obj($client);
 
             $orderNumber = $this->generateOrderNumber($filial);
 
@@ -134,6 +139,9 @@ class ProcessOrderController extends Controller
                 if (!$product) {
                     throw new \Exception("Product not found: {$productCode}");
                 }
+
+                // Convertir WIN1252 → UTF-8 (b1_desc, b1_xcenvli, b1_xcodcli, etc.)
+                $product = Totvs::obj($product);
 
                 $prcFront = $art['c6_prcven'] ?? $art['c6_prunit'] ?? $art['PrcLista'] ?? null;
 
