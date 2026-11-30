@@ -15,7 +15,7 @@ class VerificationController extends Controller
 
         $user = User::findOrFail($id);
 
-        if (! hash_equals((string) $hash, sha1($user->getEmailForVerification()))) {
+        if (!hash_equals((string) $hash, sha1($user->getEmailForVerification()))) {
             Log::warning('Invalid verification hash', ['id' => $id]);
             return response()->json(['message' => 'Enlace de verificación inválido.'], 403)->header('Access-Control-Allow-Origin', 'http://127.0.0.1:8500');
         }
@@ -41,7 +41,7 @@ class VerificationController extends Controller
     {
         $user = $request->user();
         return response()->json([
-            'message'  => $user->hasVerifiedEmail() ? 'El correo ya está verificado.' : 'Por favor verifica tu correo electrónico.',
+            'message' => $user->hasVerifiedEmail() ? 'El correo ya está verificado.' : 'Por favor verifica tu correo electrónico.',
             'verified' => $user->hasVerifiedEmail(),
         ])->header('Access-Control-Allow-Origin', 'http://127.0.0.1:8500');
     }
