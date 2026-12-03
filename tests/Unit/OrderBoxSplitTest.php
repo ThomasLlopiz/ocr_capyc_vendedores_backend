@@ -11,7 +11,7 @@ class OrderBoxSplitTest extends TestCase
     {
         $items = [];
         foreach ([[300960, 1056], [101, 12], [100, 10], [10.5, 2.5]] as $index => [$units, $conv]) {
-            $items[] = ['c6_item' => (string) $index, 'c6_produto' => 'SAMPLE', 'c6_qtdven' => $units, 'c6_xconv' => $conv, 'c6_prcven' => 2];
+            $items[] = ['c6_item' => (string) $index, 'c6_produto' => 'SAMPLE', 'c6_qtdven' => $units, 'b1_um' => 'UN', 'b1_conv' => $conv, 'c6_xconv' => $conv, 'c6_prcven' => 2];
         }
         $parts = OrderBoxSplit::calculate($items, 30);
         $this->assertSame([200, 6, 7, 3], array_column(array_column($parts, 'original'), 'c6_qtdemp2'));

@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Sc5010;
 use Illuminate\Http\Request;
+use App\Models\Sc6010;
+use App\Services\OrderPackaging;
 
 class SC5010Controller extends Controller
 {
@@ -242,8 +244,11 @@ class SC5010Controller extends Controller
 
     public function show($id)
     {
-        $sc5010 = Sc5010::with('items')->findOrFail($id);
-        return response()->json($sc5010);
+        $sc5010 = Sc5010::where('r_e_c_d_e_l_', 0)->findOrFail($id);
+        $items = Sc6010::where('c6_filial', $sc5010->c5_filial)->where('c6_num', $sc5010->c5_num)
+            ->where('r_e_c_d_e_l_', 0)->orderBy('c6_item')->get()->map(fn ($item) => $item->getAttributes())->all();
+
+        return response()->json(array_merge($sc5010->toArray(), ['items' => OrderPackaging::enrich($items)]));
     }
 
     public function update(Request $request, $id)

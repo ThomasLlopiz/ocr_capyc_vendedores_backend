@@ -15,7 +15,12 @@ class OrderBoxSplit
         $result = [];
         foreach ($items as $item) {
             $quantity = $item['c6_qtdven'] ?? null;
-            $conversion = $item['c6_xconv'] ?? null;
+            try {
+                $packing = ProductPackaging::calculate($quantity, $item);
+            } catch (ValidationException $e) {
+                throw ValidationException::withMessages(['items' => "Ítem {$item['c6_item']} ({$item['c6_produto']}): ".$e->getMessage()]);
+            }
+            $conversion = $packing['capacity'];
             $price = $item['c6_prcven'] ?? $item['c6_prunit'] ?? null;
             foreach (['cantidad' => $quantity, 'conversión' => $conversion, 'precio' => $price] as $field => $value) {
                 if (!is_numeric($value) || !is_finite((float) $value) || (float) $value <= 0) {
@@ -34,14 +39,21 @@ class OrderBoxSplit
                     'c6_qtdemp' => $units,
                     'c6_qtdemp2' => $boxes,
                     'c6_unsven' => $boxes,
-                    'c6_valor' => round($units * $price, 2),
+                    'c6_valor' => ProductPackaging::amount($units, $price),
                 ];
             };
             $old = $part($boxesOld);
             $new = $part($boxesNew);
+            if (!is_finite($old['c6_qtdven'] + $new['c6_qtdven'])) {
+                throw ValidationException::withMessages(['items' => 'La cantidad final excede el rango permitido.']);
+            }
             $result[] = [
                 'item' => trim($item['c6_item']),
                 'product' => trim($item['c6_produto']),
+                'unit' => $packing['unit'],
+                'original_pallets' => $packing['boxes_per_pallet'] ? $boxesOld / $packing['boxes_per_pallet'] : null,
+                'new_pallets' => $packing['boxes_per_pallet'] ? $boxesNew / $packing['boxes_per_pallet'] : null,
+                'warning' => $packing['warning'],
                 'original' => $old,
                 'new' => $new,
                 'additional_units' => round($old['c6_qtdven'] + $new['c6_qtdven'] - $quantity, 8),

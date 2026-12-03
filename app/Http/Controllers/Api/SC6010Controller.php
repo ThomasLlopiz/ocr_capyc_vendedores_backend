@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Sc6010;
 use Illuminate\Http\Request;
+use App\Services\OrderPackaging;
+use App\Models\Sc5010;
 
 class SC6010Controller extends Controller
 {
@@ -25,9 +27,11 @@ class SC6010Controller extends Controller
             $query->where('c6_filial', $filtros['c6_filial']);
         }
 
-        return response()->json([
-            'data' => $query->orderBy('c6_item')->get(),
-        ]);
+        $items = $query->orderBy('c6_item')->get()->map(fn ($item) => $item->getAttributes())->all();
+        if (isset($filtros['c6_num'], $filtros['c6_filial'])) {
+            $items = OrderPackaging::enrich($items);
+        }
+        return response()->json(['data' => $items]);
     }
     public function store(Request $request)
     {
@@ -186,8 +190,12 @@ class SC6010Controller extends Controller
 
     public function show($id)
     {
-        $sc6010 = Sc6010::with('order')->findOrFail($id);
-        return response()->json($sc6010);
+        $sc6010 = Sc6010::where('r_e_c_d_e_l_', 0)->where('r_e_c_n_o_', $id)->firstOrFail();
+        $item = OrderPackaging::enrich([$sc6010->getAttributes()])[0];
+        $item['order'] = Sc5010::where('c5_filial', $sc6010->c6_filial)->where('c5_num', $sc6010->c6_num)
+            ->where('r_e_c_d_e_l_', 0)->first();
+
+        return response()->json($item);
     }
 
     public function update(Request $request, $id)

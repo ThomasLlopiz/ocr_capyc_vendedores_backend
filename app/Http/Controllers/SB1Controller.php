@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use App\Helpers\Totvs;
 
 class SB1Controller extends Controller
 {
@@ -12,6 +13,7 @@ class SB1Controller extends Controller
     {
         $codigo = $request->input('codigo');
         $codigo = trim($codigo);
+        $busqueda = Totvs::binding($codigo);
 
         Log::info("🔍 Buscando código: " . $codigo);
 
@@ -21,17 +23,21 @@ class SB1Controller extends Controller
                 "b1_cod, 
                 b1_xcodcli, 
                 b1_um,
+                b1_segum,
                 b1_conv,
+                b1_xesp,
                 b1_cxxpl,
                 convert_from(convert_to(b1_desc, 'UTF8'), 'UTF8') as b1_desc"
             )
-            ->where(function ($query) use ($codigo) {
-                $query->whereRaw("b1_cod::text ILIKE ?", ["%{$codigo}%"])
-                    ->orWhereRaw("b1_xcodcli::text ILIKE ?", ["%{$codigo}%"]);
+            ->where(function ($query) use ($busqueda) {
+                $query->whereRaw("b1_cod::text ILIKE ?", ["%{$busqueda}%"])
+                    ->orWhereRaw("b1_xcodcli::text ILIKE ?", ["%{$busqueda}%"]);
             })
             ->where('r_e_c_d_e_l_', 0)
+            ->whereRaw("TRIM(COALESCE(d_e_l_e_t_, '')) <> ?", ['*'])
             ->whereRaw("TRIM(COALESCE(b1_msblql, '')) <> ?", ['1'])
             ->get();
+        $resultados = Totvs::collection($resultados);
 
         Log::info("📊 Resultados encontrados: " . $resultados->count());
 

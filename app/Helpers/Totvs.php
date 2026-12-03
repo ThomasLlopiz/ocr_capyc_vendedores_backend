@@ -26,6 +26,14 @@ namespace App\Helpers;
  */
 class Totvs
 {
+    public static function binding(string $value): string
+    {
+        if (strtoupper((string) config('database.connections.totvs.charset')) !== 'WIN1252') return $value;
+        $encoded = iconv('UTF-8', 'Windows-1252', $value);
+        if ($encoded === false) throw new \InvalidArgumentException('Código incompatible con Windows-1252.');
+        return $encoded;
+    }
+
     /** Bytes indefinidos en Windows-1252 que rompen la conversión a UTF-8. */
     private const INVALID_BYTES = ["\x81", "\x8D", "\x8F", "\x90", "\x9D"];
 
@@ -38,6 +46,7 @@ class Totvs
         if ($value === null || $value === '') {
             return $value;
         }
+        if (mb_check_encoding($value, 'UTF-8')) return $value;
 
         // Si solo tiene ASCII puro (bytes < 0x80), ya es UTF-8 válido
         if (!preg_match('/[\x80-\xFF]/', $value)) {

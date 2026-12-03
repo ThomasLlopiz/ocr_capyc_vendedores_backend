@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Controllers\ProcessOrderController;
 use App\Models\DocumentoOcr;
 use App\Services\DespachadorOcr;
+use App\Services\ProductPackaging;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use App\Helpers\Totvs;
@@ -24,6 +25,14 @@ class EspacioTrabajoController extends Controller
     private function staff(Request $request): void
     {
         abort_unless(in_array($this->role($request), ['admin', 'operador'], true), 403);
+    }
+
+    private function validatePackaging(array $articles): void
+    {
+        foreach ($articles as $article) {
+            abort_unless(($article['_found'] ?? '') === 'ok', 422, 'Verificá todos los productos antes de continuar.');
+            ProductPackaging::calculate($article['cant.'] ?? null, $article);
+        }
     }
 
     private function codes(Request $request): array
@@ -143,7 +152,7 @@ class EspacioTrabajoController extends Controller
 
             foreach ([
                 'b1_desc',
-                'b1_conv',
+                'b1_conv', 'b1_xesp',
                 'b1_cxxpl',
                 'b1_um',
                 'b1_segum',
@@ -155,15 +164,15 @@ class EspacioTrabajoController extends Controller
                 '_found',
                 '_candidates',
             ] as $field) {
-                unset($item[$field]);
                 if ($draftChose)
-                    continue;                    // el draft manda
+                    continue;
+                unset($item[$field]);
                 if ($sameCode && array_key_exists($field, $original)) {
                     $item[$field] = $original[$field];
                 }
             }
 
-            if (!$sameCode) {
+            if (!$sameCode && !$draftChose) {
                 $item['_found'] = 'unverified';
             }
         }
@@ -212,18 +221,18 @@ class EspacioTrabajoController extends Controller
 
         foreach ($data['articulos'] as $index => $input) {
             $original = $extracted['articulos'][$index];
-            if (($original['_found'] ?? '') !== 'ok' && ($input['_found'] ?? '') === 'ok') {
-                foreach (['b1_desc', 'b1_conv', 'b1_cxxpl', 'b1_um', 'b1_segum', 'b1_xcenvli', 'b1_ts', 'b1_locpad', 'b1_xcodcli', 'b1_cod'] as $k) {
+            if (($input['_found'] ?? '') === 'ok' && filled($input['b1_cod'] ?? null)) {
+                foreach (['b1_desc', 'b1_conv', 'b1_xesp', 'b1_cxxpl', 'b1_um', 'b1_segum', 'b1_xcenvli', 'b1_ts', 'b1_locpad', 'b1_xcodcli', 'b1_cod'] as $k) {
                     if (isset($input[$k]))
                         $original[$k] = $input[$k];
                 }
                 $original['_found'] = 'ok';
                 $original['_candidates'] = [];
             }
-            if (trim((string) $original['Codigo']) !== trim((string) $input['Codigo'])) {
+            if (trim((string) $original['Codigo']) !== trim((string) $input['Codigo']) && ($input['_found'] ?? '') !== 'ok') {
                 foreach ([
                     'b1_desc',
-                    'b1_conv',
+                    'b1_conv', 'b1_xesp',
                     'b1_cxxpl',
                     'b1_um',
                     'b1_segum',
@@ -271,6 +280,7 @@ class EspacioTrabajoController extends Controller
         );
 
         $data['vendedor'] = str_pad(trim((string) $data['vendedor']), 6, '0', STR_PAD_LEFT);
+        $this->validatePackaging($data['articulos']);
 
         $document->update([
             'status' => 'accepted',
@@ -317,6 +327,7 @@ class EspacioTrabajoController extends Controller
 
             foreach ($documents as $document) {
                 $value = $document->extracted;
+                $this->validatePackaging($value['articulos']);
                 $value['vendedor'] = str_pad(trim((string) $value['vendedor']), 6, '0', STR_PAD_LEFT);
                 $document->update([
                     'status' => 'accepted',
@@ -440,11 +451,12 @@ class EspacioTrabajoController extends Controller
         $data['articulos'] = $data['articulos'] ?? [];
 
         foreach ($data['articulos'] as &$item) {
-            $code = trim((string) ($item['Codigo'] ?? ''));
+            $code = Totvs::binding(trim((string) ($item['Codigo'] ?? '')));
 
             $products = DB::connection('totvs')->table('sb1010')
-                ->select('b1_cod', 'b1_desc', 'b1_um', 'b1_segum', 'b1_xcenvli', 'b1_conv', 'b1_cxxpl', 'b1_ts', 'b1_locpad', 'b1_xcodcli')
+                ->select('b1_cod', 'b1_desc', 'b1_um', 'b1_segum', 'b1_xcenvli', 'b1_conv', 'b1_xesp', 'b1_cxxpl', 'b1_ts', 'b1_locpad', 'b1_xcodcli')
                 ->where('r_e_c_d_e_l_', 0)
+                ->whereRaw("TRIM(COALESCE(d_e_l_e_t_, '')) <> ?", ['*'])
                 ->whereRaw("TRIM(COALESCE(b1_msblql, '')) <> ?", ['1'])
                 ->where(function ($q) use ($code) {
                     $q->whereRaw('TRIM(b1_cod) = ?', [$code])
@@ -480,7 +492,7 @@ class EspacioTrabajoController extends Controller
                     (array) $p
                 ))->all();
                 // Limpiar b1_* de la extracción previa para que no quede data "vieja"
-                foreach (['b1_cod', 'b1_desc', 'b1_um', 'b1_segum', 'b1_xcenvli', 'b1_conv', 'b1_cxxpl', 'b1_ts', 'b1_locpad', 'b1_xcodcli'] as $k) {
+                foreach (['b1_cod', 'b1_desc', 'b1_um', 'b1_segum', 'b1_xcenvli', 'b1_conv', 'b1_xesp', 'b1_cxxpl', 'b1_ts', 'b1_locpad', 'b1_xcodcli'] as $k) {
                     unset($item[$k]);
                 }
             }
@@ -503,6 +515,7 @@ class EspacioTrabajoController extends Controller
         $extracted = $document->extracted ?? [];
 
         abort_if(empty($extracted['articulos']), 422, 'El documento no tiene artículos');
+        $this->validatePackaging($extracted['articulos']);
         $ambiguos = array_filter($extracted['articulos'], fn($a) => ($a['_found'] ?? '') === 'ambiguous');
         abort_if(
             count($ambiguos) > 0,
@@ -524,13 +537,13 @@ class EspacioTrabajoController extends Controller
         // Adaptar articulos al shape de ProcessOrderController::createOrder
         $articulosPayload = [];
         foreach ($extracted['articulos'] as $art) {
-            $qty = (int) round((float) ($art['cant.'] ?? 0));
+            $qty = (float) ($art['cant.'] ?? 0);
             if ($qty <= 0) {
                 continue;
             }
 
             $articulosPayload[] = [
-                'product_code' => trim((string) ($art['Codigo'] ?? '')),
+                'product_code' => trim((string) ($art['b1_cod'] ?? $art['Codigo'] ?? '')),
                 'quantity' => $qty,
                 'c6_prcven' => $art['c6_prcven'] ?? null,
                 'c6_prunit' => $art['c6_prunit'] ?? null,
@@ -541,6 +554,8 @@ class EspacioTrabajoController extends Controller
                 'c6_tes' => $art['b1_ts'] ?? null,
                 'c6_local' => $art['b1_locpad'] ?? null,
                 'c6_xconv' => $art['b1_conv'] ?? null,
+                'b1_xesp' => $art['b1_xesp'] ?? null,
+                'b1_cxxpl' => $art['b1_cxxpl'] ?? null,
                 'c6_xcenvli' => $art['b1_xcenvli'] ?? null,
                 'c6_xcodcli' => $art['b1_xcodcli'] ?? null,
             ];

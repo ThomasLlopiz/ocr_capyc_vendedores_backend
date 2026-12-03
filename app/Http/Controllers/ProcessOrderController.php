@@ -6,10 +6,30 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use App\Helpers\Totvs;
 use App\Services\OrderBoxSplit;
+use App\Services\OrderPackaging;
+use App\Services\ProductPackaging;
 use Illuminate\Validation\ValidationException;
 
 class ProcessOrderController extends Controller
 {
+    public function exportOrder(Request $request, $orderNumber)
+    {
+        $filial = $request->validate(['filial' => 'required|string|max:9'])['filial'];
+        $db = DB::connection('ocr_capyc_vendedores');
+
+        return $db->transaction(function () use ($db, $filial, $orderNumber) {
+            $header = $db->table('sc5010')->where('c5_filial', $filial)->where('c5_num', $orderNumber)
+                ->where('r_e_c_d_e_l_', 0)->lockForUpdate()->first();
+            abort_unless($header, 404, 'Pedido no encontrado.');
+            $items = $db->table('sc6010')->where('c6_filial', $filial)->where('c6_num', $orderNumber)
+                ->where('r_e_c_d_e_l_', 0)->orderBy('c6_item')->lockForUpdate()->get()
+                ->map(fn($item) => (array) $item)->all();
+            $items = OrderPackaging::enrich($items);
+
+            return response()->json(['header' => $header, 'items' => $items]);
+        });
+    }
+
     public function splitOrder(Request $request, $orderNumber)
     {
         $input = $request->validate([
@@ -34,13 +54,18 @@ class ProcessOrderController extends Controller
             }
             $items = $db->table('sc6010')->where('c6_filial', $input['filial'])
                 ->where('c6_num', $orderNumber)->where('r_e_c_d_e_l_', 0)
-                ->orderBy('c6_item')->get()->map(fn ($item) => (array) $item)->all();
+                ->orderBy('c6_item')->get()->map(fn($item) => (array) $item)->all();
             if (!$items) {
                 throw ValidationException::withMessages(['items' => 'El pedido no contiene artículos.']);
             }
+            $items = OrderPackaging::enrich($items);
             $parts = OrderBoxSplit::calculate($items, (float) $input['percent']);
             $version = hash('sha256', serialize([$header, $items, (float) $input['percent']]));
             $summary = ['items' => $parts, 'additional_units' => array_sum(array_column($parts, 'additional_units')), 'version' => $version];
+            $summary['additional_by_unit'] = [];
+            foreach ($parts as $part) {
+                $summary['additional_by_unit'][$part['unit']] = round(($summary['additional_by_unit'][$part['unit']] ?? 0) + $part['additional_units'], 8);
+            }
             if (!empty($input['preview'])) {
                 return response()->json($summary);
             }
@@ -49,6 +74,7 @@ class ProcessOrderController extends Controller
             }
             $newNumber = $this->generateOrderNumber($input['filial']);
             $newHeader = (array) $header;
+            unset($newHeader['id']);
             $newHeader['c5_num'] = $newNumber;
             $newHeader['c5_ocduplicada'] = $orderNumber;
             $newHeader['c5_tes'] = '2';
@@ -59,10 +85,33 @@ class ProcessOrderController extends Controller
                 $db->table('sc6010')->where('c6_filial', $input['filial'])
                     ->where('c6_num', $orderNumber)->where('c6_item', $item['c6_item'])
                     ->where('r_e_c_d_e_l_', 0)->update($parts[$index]['original']);
-                $newItem = array_replace($item, $parts[$index]['new'], [
-                    'c6_num' => $newNumber, 'c6_tes' => '557', 'r_e_c_n_o_' => ++$recno,
-                ]);
+                $newItem = array_replace(
+                    array_diff_key($item, array_flip(OrderPackaging::FIELDS)),
+                    $parts[$index]['new'],
+                    [
+                        'c6_num' => $newNumber,
+                        'c6_tes' => '557',
+                        'r_e_c_n_o_' => ++$recno,
+                    ]
+                );
+
+                unset($newItem['id']);
+
                 $db->table('sc6010')->insert($newItem);
+
+                OrderPackaging::save(
+                    $input['filial'],
+                    $orderNumber,
+                    $item['c6_item'],
+                    $item
+                );
+
+                OrderPackaging::save(
+                    $input['filial'],
+                    $newNumber,
+                    $item['c6_item'],
+                    $item
+                );
             }
             $headerQuery->update(['c5_ocduplicada' => $newNumber]);
 
@@ -185,23 +234,23 @@ class ProcessOrderController extends Controller
 
             foreach ($articulos as $art) {
                 $productCode = trim((string) ($art['product_code'] ?? ''));
-                $quantity = (int) ($art['quantity'] ?? 0);
-
-                if ($quantity <= 0) {
-                    $quantity = 1;
-                }
+                $lookupCode = Totvs::binding($productCode);
+                $quantity = $art['quantity'] ?? null;
 
                 $product = DB::connection('totvs')
                     ->table('sb1010')
-                    ->where(function ($q) use ($productCode) {
-                        $q->whereRaw("TRIM(b1_cod) = ?", [$productCode])
-                            ->orWhereRaw("TRIM(b1_xcodcli) = ?", [$productCode]);
+                    ->where(function ($q) use ($lookupCode) {
+                        $q->whereRaw("TRIM(b1_cod) = ?", [$lookupCode])
+                            ->orWhereRaw("TRIM(b1_xcodcli) = ?", [$lookupCode]);
                     })
-                    ->where('b1_msblql', '<>', 1)
+                    ->where('r_e_c_d_e_l_', 0)
+                    ->whereRaw("TRIM(COALESCE(d_e_l_e_t_, '')) <> ?", ['*'])
+                    ->whereRaw("TRIM(COALESCE(b1_msblql, '')) <> ?", ['1'])
+                    ->orderByRaw('CASE WHEN TRIM(b1_cod) = ? THEN 0 ELSE 1 END', [$lookupCode])
                     ->first();
 
                 if (!$product) {
-                    throw new \Exception("Product not found: {$productCode}");
+                    throw ValidationException::withMessages(['articulos' => "Producto {$productCode} inexistente, bloqueado o dado de baja."]);
                 }
 
                 // Convertir WIN1252 → UTF-8 (b1_desc, b1_xcenvli, b1_xcodcli, etc.)
@@ -212,7 +261,7 @@ class ProcessOrderController extends Controller
                 if ($prcFront === null) {
                     $priceRow = DB::connection('totvs')
                         ->table('da1010')
-                        ->where('da1_codpro', $product->b1_cod)
+                        ->where('da1_codpro', Totvs::binding($product->b1_cod))
                         ->where('da1_codtab', $c5_tabela)
                         ->first();
 
@@ -220,13 +269,15 @@ class ProcessOrderController extends Controller
                 } else {
                     $unitPrice = (float) $prcFront;
                 }
-
-                $conv = (float) ($art['c6_xconv'] ?? $product->b1_conv ?? 1);
-                if ($conv <= 0) {
-                    $conv = 1;
+                if (!is_finite($unitPrice) || $unitPrice < 0) {
+                    throw ValidationException::withMessages(['price' => "Producto {$productCode}: precio inválido."]);
                 }
 
-                $unsven = round($quantity / $conv, 4);
+                $packaging = ProductPackaging::calculate($quantity, (array) $product);
+                $quantity = (float) $quantity;
+                // Preserve the original conversion; KG box capacity lives in the local snapshot.
+                $conv = (float) $product->b1_conv;
+                $unsven = round($packaging['boxes_exact'], 4);
 
                 $entreg = trim((string) ($art['c6_entreg'] ?? ''));
                 if ($entreg === '') {
@@ -241,16 +292,17 @@ class ProcessOrderController extends Controller
                     'c6_item' => str_pad($itemNumber, 2, '0', STR_PAD_LEFT),
                     'c6_produto' => $product->b1_cod,
                     'c6_descri' => $art['c6_descri'] ?? $product->b1_desc,
-                    'c6_um' => $art['c6_um'] ?? $product->b1_um,
+                    'c6_um' => trim($product->b1_um),
                     'c6_qtdven' => $quantity,
                     'c6_xconv' => $conv,
                     'c6_unsven' => $unsven,
+                    'c6_qtdemp2' => $packaging['boxes_complete'],
                     'c6_prcven' => $unitPrice,
                     'c6_prunit' => $unitPrice,
-                    'c6_valor' => $quantity * $unitPrice,
+                    'c6_valor' => ProductPackaging::amount($quantity, $unitPrice),
                     'c6_qtdlib' => $quantity,
                     'c6_qtdemp' => $quantity,
-                    'c6_segum' => $art['c6_segum'] ?? $product->b1_segum,
+                    'c6_segum' => trim((string) $product->b1_segum),
                     'c6_tes' => $art['c6_tes'] ?? $product->b1_ts,
                     'c6_local' => $art['c6_local'] ?? $product->b1_locpad,
                     'c6_cf' => '612',
@@ -279,6 +331,7 @@ class ProcessOrderController extends Controller
                     ->insert($sc6Data);
 
                 $sc6DataList[] = $sc6Data;
+                OrderPackaging::save($filial, $orderNumber, $sc6Data['c6_item'], (array) $product);
                 $itemNumber++;
             }
 
@@ -291,7 +344,10 @@ class ProcessOrderController extends Controller
                 'sc5010' => $sc5Recno,
                 'sc6010' => $sc6DataList,
             ], 201);
-        } catch (\Exception $e) {
+        } catch (ValidationException $e) {
+            DB::connection('ocr_capyc_vendedores')->rollBack();
+            throw $e;
+        } catch (\Throwable $e) {
             DB::connection('ocr_capyc_vendedores')->rollBack();
 
             return response()->json([
@@ -375,11 +431,7 @@ class ProcessOrderController extends Controller
 
         $payload = collect($payload);
         if ($payload->has('c5_tes')) {
-            $allowed = trim((string) $sc5010->c5_tes) === '2' ? ['2', '557'] : ['1', '507', '522', '557', '551'];
-            abort_unless(in_array($payload['c5_tes'], $allowed, true), 422, 'TES no permitida.');
-            if (trim((string) $sc5010->c5_tes) === '2') {
-                $payload['c5_tes'] = '2';
-            }
+            abort_unless(trim((string) $payload['c5_tes']) === trim((string) $sc5010->c5_tes), 422, 'c5_tes identifica el tipo de pedido. Modificá la TES de sus artículos.');
         }
         if ($payload->has('c5_xobs')) {
             $payload['c5_xobs'] = trim((string) ($payload['c5_xobs'] ?? ''));
@@ -411,7 +463,6 @@ class ProcessOrderController extends Controller
             'c6_qtdlib',
             'c6_qtdemp',
             'c6_qtdemp2',
-            'c6_xconv',
             'c6_local',
             'c6_xcenvli',
             'c6_xoccli',
@@ -438,24 +489,47 @@ class ProcessOrderController extends Controller
             }
         }
 
-        if (empty($data['c6_entreg'])) {
-            $data['c6_entreg'] = now()->addDays(30)->format('Ymd');
+        if (array_key_exists('c6_entreg', $data) && empty($data['c6_entreg'])) {
+            unset($data['c6_entreg']);
         }
 
         try {
-            $affected = DB::connection('ocr_capyc_vendedores')
-                ->table('sc6010')
-                ->where('c6_num', $orderNumber)
-                ->where('c6_item', $item)
-                ->where('c6_filial', $filial)
-                ->where('r_e_c_d_e_l_', 0)
-                ->update($data);
+            $db = DB::connection('ocr_capyc_vendedores');
+            $affected = $db->transaction(function () use ($db, $data, $filial, $orderNumber, $item) {
+                $query = $db->table('sc6010')->where('c6_num', $orderNumber)->where('c6_item', $item)
+                    ->where('c6_filial', $filial)->where('r_e_c_d_e_l_', 0);
+                $current = $query->lockForUpdate()->first();
+                if (!$current)
+                    return 0;
+                if (array_intersect(['c6_qtdven', 'c6_prcven', 'c6_prunit'], array_keys($data))) {
+                    $enriched = OrderPackaging::enrich([(array) $current])[0];
+                    $quantity = $data['c6_qtdven'] ?? $current->c6_qtdven;
+                    $packing = ProductPackaging::calculate($quantity, $enriched);
+                    $price = $data['c6_prcven'] ?? $current->c6_prcven;
+                    if (!is_numeric($price) || !is_finite((float) $price) || $price < 0) {
+                        throw ValidationException::withMessages(['price' => 'Precio inválido.']);
+                    }
+                    $data = array_replace($data, [
+                        'c6_qtdven' => $quantity,
+                        'c6_qtdlib' => $quantity,
+                        'c6_qtdemp' => $quantity,
+                        'c6_qtdemp2' => $packing['boxes_complete'],
+                        'c6_unsven' => round($packing['boxes_exact'], 4),
+                        'c6_valor' => ProductPackaging::amount((float) $quantity, $price),
+                    ]);
+                    OrderPackaging::save($filial, $orderNumber, $item, $enriched);
+                }
+
+                return $query->update($data);
+            });
 
             if ($affected === 0) {
                 return response()->json(['error' => 'No se encontró el ítem para actualizar'], 404);
             }
 
             return response()->json(['message' => 'Order item updated successfully'], 200);
+        } catch (ValidationException $e) {
+            throw $e;
         } catch (\Exception $e) {
             return response()->json(['error' => 'Failed to update order item: ' . $e->getMessage()], 500);
         }
