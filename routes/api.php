@@ -91,6 +91,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // --- SC5/SC6 (para Ordenes.jsx) ---
     Route::post('/create-order', [ProcessOrderController::class, 'createOrder']);
+    Route::post('/split-order/{orderNumber}', [ProcessOrderController::class, 'splitOrder']);
     Route::put('/update-order/{orderNumber}', [ProcessOrderController::class, 'updateOrder']);
     Route::put('/update-order-item/{orderNumber}/{item}', [ProcessOrderController::class, 'updateOrderItem']);
     Route::apiResource('sc5010', SC5010Controller::class);

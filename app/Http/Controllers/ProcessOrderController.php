@@ -5,9 +5,71 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use App\Helpers\Totvs;
+use App\Services\OrderBoxSplit;
+use Illuminate\Validation\ValidationException;
 
 class ProcessOrderController extends Controller
 {
+    public function splitOrder(Request $request, $orderNumber)
+    {
+        $input = $request->validate([
+            'filial' => 'required|string|max:9',
+            'percent' => 'required|numeric|gt:0|lt:100',
+            'preview' => 'sometimes|boolean',
+            'version' => 'required_unless:preview,true|string',
+        ]);
+        $db = DB::connection('ocr_capyc_vendedores');
+
+        return $db->transaction(function () use ($db, $input, $orderNumber) {
+            // Serialize local number/RECNO allocation, including createOrder.
+            if (empty($input['preview'])) {
+                $db->statement('LOCK TABLE sc5010, sc6010 IN SHARE ROW EXCLUSIVE MODE');
+            }
+            $headerQuery = $db->table('sc5010')->where('c5_filial', $input['filial'])
+                ->where('c5_num', $orderNumber)->where('r_e_c_d_e_l_', 0);
+            $header = $headerQuery->first();
+            abort_unless($header, 404, 'Pedido no encontrado.');
+            if ((int) ($header->estado_ocs ?? 0) !== 0 || trim((string) $header->c5_tes) === '2' || trim((string) ($header->c5_ocduplicada ?? '')) !== '') {
+                throw ValidationException::withMessages(['order' => 'El pedido está generado, es TES 2 o ya fue dividido.']);
+            }
+            $items = $db->table('sc6010')->where('c6_filial', $input['filial'])
+                ->where('c6_num', $orderNumber)->where('r_e_c_d_e_l_', 0)
+                ->orderBy('c6_item')->get()->map(fn ($item) => (array) $item)->all();
+            if (!$items) {
+                throw ValidationException::withMessages(['items' => 'El pedido no contiene artículos.']);
+            }
+            $parts = OrderBoxSplit::calculate($items, (float) $input['percent']);
+            $version = hash('sha256', serialize([$header, $items, (float) $input['percent']]));
+            $summary = ['items' => $parts, 'additional_units' => array_sum(array_column($parts, 'additional_units')), 'version' => $version];
+            if (!empty($input['preview'])) {
+                return response()->json($summary);
+            }
+            if (!hash_equals($version, $input['version'])) {
+                abort(409, 'El pedido cambió. Volvé a revisar la división.');
+            }
+            $newNumber = $this->generateOrderNumber($input['filial']);
+            $newHeader = (array) $header;
+            $newHeader['c5_num'] = $newNumber;
+            $newHeader['c5_ocduplicada'] = $orderNumber;
+            $newHeader['c5_tes'] = '2';
+            $newHeader['r_e_c_n_o_'] = (int) $db->table('sc5010')->max('r_e_c_n_o_') + 1;
+            $db->table('sc5010')->insert($newHeader);
+            $recno = (int) $db->table('sc6010')->max('r_e_c_n_o_');
+            foreach ($items as $index => $item) {
+                $db->table('sc6010')->where('c6_filial', $input['filial'])
+                    ->where('c6_num', $orderNumber)->where('c6_item', $item['c6_item'])
+                    ->where('r_e_c_d_e_l_', 0)->update($parts[$index]['original']);
+                $newItem = array_replace($item, $parts[$index]['new'], [
+                    'c6_num' => $newNumber, 'c6_tes' => '557', 'r_e_c_n_o_' => ++$recno,
+                ]);
+                $db->table('sc6010')->insert($newItem);
+            }
+            $headerQuery->update(['c5_ocduplicada' => $newNumber]);
+
+            return response()->json($summary + ['order_number' => $newNumber], 201);
+        });
+    }
+
     public function createOrder(Request $request)
     {
         $clientCode = $request->input('client_code');
@@ -49,6 +111,7 @@ class ProcessOrderController extends Controller
         DB::connection('ocr_capyc_vendedores')->beginTransaction();
 
         try {
+            DB::connection('ocr_capyc_vendedores')->statement('LOCK TABLE sc5010, sc6010 IN SHARE ROW EXCLUSIVE MODE');
             $client = DB::connection('totvs')
                 ->table('sa1010')
                 ->select([
@@ -64,6 +127,7 @@ class ProcessOrderController extends Controller
                 ->first();
 
             if (!$client) {
+                DB::connection('ocr_capyc_vendedores')->rollBack();
                 return response()->json(['error' => 'Client not found'], 404);
             }
 
@@ -284,16 +348,13 @@ class ProcessOrderController extends Controller
 
         $filial = $request->input('filial') ?? $request->input('c5_filial');
 
-        if (!$filial) {
-            $row = \App\Models\Sc5010::where('c5_num', $orderNumber)->first();
-            if ($row) {
-                $filial = $row->c5_filial;
-            }
-        }
+        abort_unless(is_string($filial) && trim($filial) !== '', 422, 'La filial es obligatoria.');
 
         $sc5010 = \App\Models\Sc5010::where('c5_num', $orderNumber)
             ->where('c5_filial', $filial)
+            ->where('r_e_c_d_e_l_', 0)
             ->firstOrFail();
+        abort_unless((int) ($sc5010->estado_ocs ?? 0) === 0, 422, 'El pedido generado es de solo lectura.');
 
         $payload = $request->validate([
             'estado_ocs' => 'integer|min:0|max:9|nullable',
@@ -313,6 +374,13 @@ class ProcessOrderController extends Controller
         ]);
 
         $payload = collect($payload);
+        if ($payload->has('c5_tes')) {
+            $allowed = trim((string) $sc5010->c5_tes) === '2' ? ['2', '557'] : ['1', '507', '522', '557', '551'];
+            abort_unless(in_array($payload['c5_tes'], $allowed, true), 422, 'TES no permitida.');
+            if (trim((string) $sc5010->c5_tes) === '2') {
+                $payload['c5_tes'] = '2';
+            }
+        }
         if ($payload->has('c5_xobs')) {
             $payload['c5_xobs'] = trim((string) ($payload['c5_xobs'] ?? ''));
         }
@@ -342,11 +410,22 @@ class ProcessOrderController extends Controller
             'c6_qtdven',
             'c6_qtdlib',
             'c6_qtdemp',
+            'c6_qtdemp2',
+            'c6_xconv',
+            'c6_local',
+            'c6_xcenvli',
             'c6_xoccli',
             'c6_tes', // <--- IMPORTANTE: Agregado
         ]);
-        if (isset($data['c5_tes'])) {
-            $data['c5_tes'] = (string) $data['c5_tes'];
+        $filial = $request->validate(['filial' => 'required|string|max:9'])['filial'];
+        $header = DB::connection('ocr_capyc_vendedores')->table('sc5010')
+            ->where('c5_num', $orderNumber)->where('c5_filial', $filial)
+            ->where('r_e_c_d_e_l_', 0)->first();
+        abort_unless($header, 404, 'Pedido no encontrado.');
+        abort_unless((int) ($header->estado_ocs ?? 0) === 0, 422, 'El pedido generado es de solo lectura.');
+        if (array_key_exists('c6_tes', $data)) {
+            $allowed = trim((string) $header->c5_tes) === '2' ? ['557'] : ['507', '522', '557', '551'];
+            abort_unless(in_array((string) $data['c6_tes'], $allowed, true), 422, 'TES no permitida.');
         }
         if (array_key_exists('c6_xoccli', $data)) {
             $xoccli = $data['c6_xoccli'];
@@ -364,19 +443,12 @@ class ProcessOrderController extends Controller
         }
 
         try {
-            $filial = $request->input('filial', '');
-            if (!$filial) {
-                $filial = DB::connection('ocr_capyc_vendedores')
-                    ->table('sc6010')
-                    ->where('c6_num', $orderNumber)
-                    ->value('c6_filial');
-            }
-
             $affected = DB::connection('ocr_capyc_vendedores')
                 ->table('sc6010')
                 ->where('c6_num', $orderNumber)
                 ->where('c6_item', $item)
                 ->where('c6_filial', $filial)
+                ->where('r_e_c_d_e_l_', 0)
                 ->update($data);
 
             if ($affected === 0) {
