@@ -9,6 +9,14 @@ use App\Services\OrderPackaging;
 
 class SC5010Controller extends Controller
 {
+    public function byNumber(Request $request, string $filial, string $number)
+    {
+        $order = Sc5010::where('c5_filial', $filial)->where('c5_num', $number)
+            ->where('r_e_c_d_e_l_', 0)->whereRaw("TRIM(COALESCE(d_e_l_e_t_, '')) <> ?", ['*'])->firstOrFail();
+        $order->setAttribute('document_id', \App\Services\OrderDocumentRelations::documentId($order));
+        return response()->json($order);
+    }
+
     public function index(Request $request)
     {
         $query = Sc5010::query();

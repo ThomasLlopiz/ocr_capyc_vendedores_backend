@@ -57,6 +57,7 @@ class OrderSplitTest extends TestCase
         }
         $db = DB::connection('ocr_capyc_vendedores');
         (require base_path('database/migrations/2026_12_03_120000_create_order_item_packaging_table.php'))->up();
+        (require base_path('database/migrations/2026_12_04_120000_create_document_workflow_tracking.php'))->up();
         foreach (['sc5010', 'sc6010'] as $table) {
             $migration = file_get_contents(base_path('database/migrations/2025_08_25_092146_create_'.$table.'_table.php'));
             preg_match_all('/\$table->(?:string|double|bigInteger|integer|binary)\(\x27([^\x27]+)\x27/', $migration, $matches);

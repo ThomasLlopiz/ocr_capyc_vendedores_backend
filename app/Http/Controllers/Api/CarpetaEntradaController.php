@@ -16,41 +16,17 @@ class CarpetaEntradaController extends Controller
     public function index(Request $request)
     {
         abort_unless(
-            in_array($request->user()->role ?? 'user', ['admin', 'operador'], true),
+            in_array($request->user()->role ?? 'user', ['admin', 'control'], true),
             403,
-            'Solo operadores y admin'
+            'Solo Control y administradores'
         );
 
-        $rutaConfig = config('ocr.pdfs_dir');
-        $pdfsDir = str_starts_with($rutaConfig, '/') ? $rutaConfig : base_path($rutaConfig);
-        if (!is_dir($pdfsDir)) {
-            return response()->json(['data' => []]);
-        }
-
-        $files = [];
-        foreach (scandir($pdfsDir) as $file) {
-            if (!str_ends_with(strtolower($file), '.pdf')) {
-                continue;
-            }
-
-            $path = $pdfsDir . DIRECTORY_SEPARATOR . $file;
-            if (!is_file($path)) {
-                continue;
-            }
-
-            $sha256 = hash_file('sha256', $path);
-            $doc = DocumentoOcr::where('sha256', $sha256)->first();
-
-            $files[] = [
-                'id' => $file,
-                'name' => $file,
-                'status' => $doc?->status ?? 'pending',
-                'document_id' => $doc?->id,
-                'size' => filesize($path),
-                'modified_at' => date('c', filemtime($path)),
-            ];
-        }
-
+        $inventory = app(\App\Services\InputPdfInventory::class)->entries();
+        $documents = DocumentoOcr::whereIn('sha256', array_column($inventory, 'sha256'))->get()->keyBy('sha256');
+        $files = array_map(function ($file) use ($documents) {
+            $document = $documents->get($file['sha256']);
+            return array_diff_key($file, ['sha256' => true]) + ['status' => $document?->status ?? 'pending', 'document_id' => $document?->id];
+        }, $inventory);
         usort($files, fn($a, $b) => strcmp($a['name'], $b['name']));
 
         return response()->json(['data' => $files]);
@@ -63,9 +39,9 @@ class CarpetaEntradaController extends Controller
     public function import(Request $request, DespachadorOcr $despachador)
     {
         abort_unless(
-            in_array($request->user()->role ?? 'user', ['admin', 'operador'], true),
+            in_array($request->user()->role ?? 'user', ['admin', 'control'], true),
             403,
-            'Solo operadores y admin'
+            'Solo Control y administradores'
         );
 
         $data = $request->validate([
@@ -73,8 +49,7 @@ class CarpetaEntradaController extends Controller
             'ids.*' => 'required|string',
         ]);
 
-        $rutaConfig = config('ocr.pdfs_dir');
-        $pdfsDir = str_starts_with($rutaConfig, '/') ? $rutaConfig : base_path($rutaConfig);
+        $pdfsDir = app(\App\Services\InputPdfInventory::class)->directory();
         $imported = [];
         $skipped = [];
         $failed = [];
@@ -93,8 +68,7 @@ class CarpetaEntradaController extends Controller
             $existing = DocumentoOcr::where('sha256', $sha256)->first();
             if ($existing) {
                 if (in_array($existing->status, ['failed', 'error'], true)) {
-                    // Re-procesar: se borra el registro fallido y se crea uno nuevo
-                    $existing->delete();
+                    // Reutilizar el documento y conservar su historial de OCR.
                 } else {
                     $skipped[] = [
                         'id' => $existing->id,
@@ -106,7 +80,7 @@ class CarpetaEntradaController extends Controller
             }
 
             try {
-                $doc = DocumentoOcr::create([
+                $doc = $existing ?? DocumentoOcr::create([
                     'original_name' => $filename,
                     'storage_path' => config('ocr.pdfs_dir') . '/' . $filename,
                     'sha256' => $sha256,

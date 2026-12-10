@@ -9,6 +9,9 @@ use App\Http\Controllers\Api\JsonController;
 use App\Http\Controllers\Api\SC5010Controller;
 use App\Http\Controllers\Api\SC6010Controller;
 use App\Http\Controllers\Api\VerificationController;
+use App\Http\Controllers\Api\PendingCodesController;
+use App\Http\Middleware\RequireRole;
+use App\Http\Controllers\Api\WorkflowDashboardController;
 use App\Http\Controllers\DA0DatateController;
 use App\Http\Controllers\PrecioController;
 use App\Http\Controllers\ProcessOrderController;
@@ -54,12 +57,14 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/reset-password', [AuthController::class, 'resetPassword']);
 
     // --- OCR: configuración ---
+    Route::middleware(RequireRole::class.':admin')->group(function () {
     Route::get('/ocr-configurations', [ConfiguracionOcrController::class, 'index']);
     Route::get('/ocr-configurations/formatos', [ConfiguracionOcrController::class, 'formatos']);
     Route::get('/ocr-configurations/totvs-companies', [ConfiguracionOcrController::class, 'buscarEmpresas']);
     Route::post('/ocr-configurations', [ConfiguracionOcrController::class, 'store']);
     Route::put('/ocr-configurations/{configuration}', [ConfiguracionOcrController::class, 'update']);
     Route::delete('/ocr-configurations/{configuration}', [ConfiguracionOcrController::class, 'destroy']);
+    });
 
     // --- OCR: carpeta de entrada ---
     Route::get('/input-pdfs', [CarpetaEntradaController::class, 'index']);
@@ -67,6 +72,8 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // --- OCR: documentos ---
     Route::get('/documents', [EspacioTrabajoController::class, 'documents']);
+    Route::get('/pending-codes', [PendingCodesController::class, 'index']);
+    Route::get('/workflow-dashboard', [WorkflowDashboardController::class, 'index']);
     Route::post('/documents/accept-batch', [EspacioTrabajoController::class, 'acceptBatch']);
     Route::post('/documents/retry-batch', [EspacioTrabajoController::class, 'retryBatch']);
     Route::get('/documents/{document}', [EspacioTrabajoController::class, 'showDocument']);
@@ -82,6 +89,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::delete('/documents/{document}/extraction', [EspacioTrabajoController::class, 'deleteExtraction']);
 
     // --- TOTVS ---
+    Route::get('/empresas/totvs', [ConfiguracionOcrController::class, 'buscarEmpresas'])->middleware(RequireRole::class.':admin,control,operador,verificador,vendedor');
     Route::get('/empresas', [EmpresaController::class, 'index']);
     Route::match(['get', 'post'], '/empresas/buscar', [EmpresaController::class, 'buscarCodigo']);
     Route::post('/empresas/buscar-nombre', [EmpresaController::class, 'buscarPorNombre']);
@@ -90,15 +98,16 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/da0_datate', [DA0DatateController::class, 'index']);
 
     // --- SC5/SC6 (para Ordenes.jsx) ---
-    Route::post('/create-order', [ProcessOrderController::class, 'createOrder']);
-    Route::post('/split-order/{orderNumber}', [ProcessOrderController::class, 'splitOrder']);
-    Route::get('/order-export/{orderNumber}', [ProcessOrderController::class, 'exportOrder']);
-    Route::put('/update-order/{orderNumber}', [ProcessOrderController::class, 'updateOrder']);
-    Route::put('/update-order-item/{orderNumber}/{item}', [ProcessOrderController::class, 'updateOrderItem']);
-    Route::apiResource('sc5010', SC5010Controller::class);
-    Route::apiResource('sc6010', SC6010Controller::class);
+    Route::post('/create-order', [ProcessOrderController::class, 'createOrder'])->middleware(RequireRole::class.':admin,control,vendedor');
+    Route::post('/split-order/{orderNumber}', [ProcessOrderController::class, 'splitOrder'])->middleware(RequireRole::class.':admin,control,vendedor');
+    Route::get('/order-export/{orderNumber}', [ProcessOrderController::class, 'exportOrder'])->middleware(RequireRole::class.':admin,control,vendedor');
+    Route::get('/orders/{filial}/{number}', [SC5010Controller::class, 'byNumber'])->middleware(RequireRole::class.':admin,control,vendedor');
+    Route::put('/update-order/{orderNumber}', [ProcessOrderController::class, 'updateOrder'])->middleware(RequireRole::class.':admin,control,vendedor');
+    Route::put('/update-order-item/{orderNumber}/{item}', [ProcessOrderController::class, 'updateOrderItem'])->middleware(RequireRole::class.':admin,control,vendedor');
+    Route::apiResource('sc5010', SC5010Controller::class)->middleware(RequireRole::class.':admin,control,vendedor');
+    Route::apiResource('sc6010', SC6010Controller::class)->middleware(RequireRole::class.':admin,control,vendedor');
 
     // --- JSON legacy ---
-    Route::get('/json/{nombre}', [JsonController::class, 'show']);
-    Route::put('/json/{nombre}', [JsonController::class, 'update']);
+    Route::get('/json/{nombre}', [JsonController::class, 'show'])->middleware(RequireRole::class.':admin,control');
+    Route::put('/json/{nombre}', [JsonController::class, 'update'])->middleware(RequireRole::class.':admin,control');
 });

@@ -8,6 +8,13 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class DocumentoOcr extends Model
 {
+    protected static function booted(): void
+    {
+        static::saved(function (self $document) {
+            \App\Services\WorkflowEvents::record('document:'.$document->id, $document->wasRecentlyCreated ? 'uploaded' : 'document_saved');
+        });
+    }
+
     protected $table = 'documentos_ocr';
 
     protected $fillable = [

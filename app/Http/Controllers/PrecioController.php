@@ -4,26 +4,19 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use App\Helpers\Totvs;
 
 class PrecioController extends Controller
 {
     public function buscarPrecio(Request $request)
     {
+        $request->validate(['codtab' => 'required|string|max:30', 'codpro' => 'required|string|max:40']);
         $codtab = trim((string) $request->input('codtab', ''));
         $codpro = trim((string) $request->input('codpro', ''));
 
         // Convertir los parámetros a la codificación de TOTVS.
-        $codtabTotvs = mb_convert_encoding(
-            $codtab,
-            'Windows-1252',
-            'UTF-8'
-        );
-
-        $codproTotvs = mb_convert_encoding(
-            $codpro,
-            'Windows-1252',
-            'UTF-8'
-        );
+        $codtabTotvs = Totvs::binding($codtab);
+        $codproTotvs = Totvs::binding($codpro);
 
         $precio = DB::connection('totvs')
             ->table('da1010')

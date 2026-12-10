@@ -40,11 +40,12 @@ class AuthController extends Controller
     // 2. Crear usuario desde el panel de Admin
     public function store(Request $request)
     {
+        abort_unless($request->user()->role === 'admin', 403);
         $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'required|email|unique:users,email',
             'password' => 'required|string|min:6',
-            'role' => 'required|in:admin,operador,vendedor',
+            'role' => 'required|in:admin,operador,vendedor,verificador,control',
             'code' => 'nullable|array',
         ]);
 
@@ -53,9 +54,10 @@ class AuthController extends Controller
             'email' => $request->email,
             'password' => Hash::make($request->password),
             'role' => $request->role,
-            'code' => $request->code ?? [],
+            'code' => $request->code ?: null,
             'email_verified_at' => now(), // Lo damos por verificado al crearlo desde admin
         ]);
+        $user->forceFill(['email_verified_at' => now()])->save();
 
         return response()->json($user, 201);
     }
@@ -159,13 +161,13 @@ class AuthController extends Controller
             ]);
         }
 
-        if (!Auth::attempt($request->only(['email', 'password']))) {
+        if (!Auth::guard('web')->attempt($request->only(['email', 'password']))) {
             throw ValidationException::withMessages([
                 'email' => ['Contraseña incorrecta'],
             ]);
         }
 
-        $user = Auth::user();
+        $user = Auth::guard('web')->user();
         $token = $user->createToken('api-token')->plainTextToken;
 
         return response()->json([
@@ -177,6 +179,7 @@ class AuthController extends Controller
 
     public function update(Request $request)
     {
+        abort_unless($request->user()->role === 'admin', 403);
         try {
             $request->validate([
                 'email' => 'required|email|exists:users,email',
@@ -184,7 +187,7 @@ class AuthController extends Controller
                 // CAMBIAMOS ESTO: Ahora acepta un array de códigos
                 'code' => 'nullable|array',
                 'code.*' => 'string|size:6',
-                'role' => 'nullable|string|in:user,vendedor,admin,operador',
+                'role' => 'nullable|string|in:user,vendedor,admin,operador,verificador,control',
             ], [
                 'email.required' => 'El correo es obligatorio.',
                 'email.email' => 'El correo debe ser una dirección válida.',
@@ -204,8 +207,8 @@ class AuthController extends Controller
             // ACTUALIZAMOS: Guardamos el array y el rol
             $user->update([
                 'name' => $request->name,
-                'code' => $request->code ?? [],
-                'role' => $request->role,
+                'code' => $request->exists('code') ? ($request->code ?: null) : $user->code,
+                'role' => $request->role ?? $user->role,
             ]);
 
             return response()->json(['message' => 'Usuario actualizado exitosamente'], 200);
@@ -222,6 +225,7 @@ class AuthController extends Controller
     }
     public function delete(Request $request)
     {
+        abort_unless($request->user()->role === 'admin', 403);
         Log::info('Delete user endpoint hit', ['request' => $request->all()]);
 
         $request->validate([

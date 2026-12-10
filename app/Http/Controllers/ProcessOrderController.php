@@ -8,6 +8,7 @@ use App\Helpers\Totvs;
 use App\Services\OrderBoxSplit;
 use App\Services\OrderPackaging;
 use App\Services\ProductPackaging;
+use App\Services\WorkflowEvents;
 use Illuminate\Validation\ValidationException;
 
 class ProcessOrderController extends Controller
@@ -114,6 +115,11 @@ class ProcessOrderController extends Controller
                 );
             }
             $headerQuery->update(['c5_ocduplicada' => $newNumber]);
+            foreach ($db->table('document_order_links')->where('filial', $input['filial'])->where('order_number', $orderNumber)->get() as $link) {
+                $db->table('document_order_links')->insert(['document_id' => $link->document_id, 'filial' => $input['filial'], 'order_number' => $newNumber, 'created_at' => now()]);
+            }
+            WorkflowEvents::record(WorkflowEvents::orderKey($input['filial'], $orderNumber), 'split');
+            WorkflowEvents::record(WorkflowEvents::orderKey($input['filial'], $newNumber), 'created_by_split');
 
             return response()->json($summary + ['order_number' => $newNumber], 201);
         });
@@ -147,7 +153,7 @@ class ProcessOrderController extends Controller
         $vendedor = $request->input('c5_vend1');
         $c5_naturez = trim((string) $request->input('c5_naturez', 'ENVASES'));
         $c5_tabela = $request->input('c5_tabela');
-        $c5_tabela = (empty($c5_tabela) && $c5_tabela !== 0) ? 151 : (float) $c5_tabela;
+        $c5_tabela = trim((string) $c5_tabela) !== '' ? trim((string) $c5_tabela) : '151';
         $c5_moeda = $request->input('c5_moeda');
         $c5_moeda = (empty($c5_moeda) && $c5_moeda !== 0) ? 1 : (float) $c5_moeda;
         $c5_tiplib = trim((string) $request->input('c5_tiplib', '1'));
@@ -335,6 +341,7 @@ class ProcessOrderController extends Controller
                 $itemNumber++;
             }
 
+            WorkflowEvents::record(WorkflowEvents::orderKey($filial, $orderNumber), 'created', $request->user());
             DB::connection('ocr_capyc_vendedores')->commit();
 
             return response()->json([
@@ -441,6 +448,7 @@ class ProcessOrderController extends Controller
             ->where('c5_num', $orderNumber)
             ->where('c5_filial', $filial)
             ->update($payload->toArray());
+        WorkflowEvents::record(WorkflowEvents::orderKey($filial, $orderNumber), $request->input('estado_ocs') == 1 ? 'csv_generated' : 'saved', $request->user());
 
         $sc5010 = \App\Models\Sc5010::where('c5_num', $orderNumber)
             ->where('c5_filial', $filial)
@@ -520,7 +528,9 @@ class ProcessOrderController extends Controller
                     OrderPackaging::save($filial, $orderNumber, $item, $enriched);
                 }
 
-                return $query->update($data);
+                $affected = $query->update($data);
+                WorkflowEvents::record(WorkflowEvents::orderKey($filial, $orderNumber), 'item_saved');
+                return $affected;
             });
 
             if ($affected === 0) {
