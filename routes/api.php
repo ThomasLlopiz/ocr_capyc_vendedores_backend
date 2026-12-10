@@ -6,16 +6,16 @@ use App\Http\Controllers\Api\ConfiguracionOcrController;
 use App\Http\Controllers\Api\EmpresaController;
 use App\Http\Controllers\Api\EspacioTrabajoController;
 use App\Http\Controllers\Api\JsonController;
+use App\Http\Controllers\Api\PendingCodesController;
 use App\Http\Controllers\Api\SC5010Controller;
 use App\Http\Controllers\Api\SC6010Controller;
 use App\Http\Controllers\Api\VerificationController;
-use App\Http\Controllers\Api\PendingCodesController;
-use App\Http\Middleware\RequireRole;
 use App\Http\Controllers\Api\WorkflowDashboardController;
 use App\Http\Controllers\DA0DatateController;
 use App\Http\Controllers\PrecioController;
 use App\Http\Controllers\ProcessOrderController;
 use App\Http\Controllers\SB1Controller;
+use App\Http\Middleware\RequireRole;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -36,7 +36,7 @@ Route::post('/email/verification-notification', [VerificationController::class, 
     ->middleware(['auth:sanctum', 'throttle:6,1'])
     ->name('verification.send');
 
-Route::get('/health', fn() => response()->json(['message' => 'Bienvenido a la API']));
+Route::get('/health', fn () => response()->json(['message' => 'Bienvenido a la API']));
 
 // ============================================================
 // PROTEGIDAS
@@ -46,7 +46,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/vendedores/buscar', [AuthController::class, 'buscarVendedores']);
     Route::post('/users', [AuthController::class, 'store']);
     // --- Auth ---
-    Route::get('/me', fn(Request $request) => $request->user());
+    Route::get('/me', fn (Request $request) => $request->user());
     Route::post('/logout', [AuthController::class, 'logout']);
 
     // --- Users ---
@@ -58,16 +58,17 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // --- OCR: configuración ---
     Route::middleware(RequireRole::class.':admin')->group(function () {
-    Route::get('/ocr-configurations', [ConfiguracionOcrController::class, 'index']);
-    Route::get('/ocr-configurations/formatos', [ConfiguracionOcrController::class, 'formatos']);
-    Route::get('/ocr-configurations/totvs-companies', [ConfiguracionOcrController::class, 'buscarEmpresas']);
-    Route::post('/ocr-configurations', [ConfiguracionOcrController::class, 'store']);
-    Route::put('/ocr-configurations/{configuration}', [ConfiguracionOcrController::class, 'update']);
-    Route::delete('/ocr-configurations/{configuration}', [ConfiguracionOcrController::class, 'destroy']);
+        Route::get('/ocr-configurations', [ConfiguracionOcrController::class, 'index']);
+        Route::get('/ocr-configurations/formatos', [ConfiguracionOcrController::class, 'formatos']);
+        Route::get('/ocr-configurations/totvs-companies', [ConfiguracionOcrController::class, 'buscarEmpresas']);
+        Route::post('/ocr-configurations', [ConfiguracionOcrController::class, 'store']);
+        Route::put('/ocr-configurations/{configuration}', [ConfiguracionOcrController::class, 'update']);
+        Route::delete('/ocr-configurations/{configuration}', [ConfiguracionOcrController::class, 'destroy']);
     });
 
     // --- OCR: carpeta de entrada ---
     Route::get('/input-pdfs', [CarpetaEntradaController::class, 'index']);
+    Route::get('/input-pdfs/pdf', [CarpetaEntradaController::class, 'pdf']);
     Route::post('/input-pdfs/process', [CarpetaEntradaController::class, 'import']);
 
     // --- OCR: documentos ---
@@ -80,7 +81,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/documents/{document}', [EspacioTrabajoController::class, 'saveDocument']);
     Route::put('/documents/{document}/seller-items', [EspacioTrabajoController::class, 'saveSellerItems']);
     Route::post('/documents/{document}/accept', [EspacioTrabajoController::class, 'accept'])->name('documents.accept');
-    Route::post('/documents/{document}/advance', [EspacioTrabajoController::class, 'advance']);
+    Route::post('/documents/{document}/advance', [EspacioTrabajoController::class, 'advance'])->name('documents.advance');
     Route::post('/documents/{document}/retry', [EspacioTrabajoController::class, 'retry']);
     Route::post('/documents/{document}/verify-products', [EspacioTrabajoController::class, 'verifyProducts']);
     Route::post('/documents/{document}/orders', [EspacioTrabajoController::class, 'createOrders']);
@@ -99,7 +100,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/da0_datate', [DA0DatateController::class, 'index']);
 
     // --- SC5/SC6 (para Ordenes.jsx) ---
-    Route::get('/orders/{filial}/{number}/totvs', [SC5010Controller::class, 'totvsStatus'])->middleware(RequireRole::class.':admin,control,vendedor');
+    Route::get('/orders/{filial}/{number}/totvs', [SC5010Controller::class, 'totvsStatus'])->name('orders.totvs')->middleware(RequireRole::class.':admin,control,vendedor');
     Route::post('/create-order', [ProcessOrderController::class, 'createOrder'])->middleware(RequireRole::class.':admin,control,vendedor');
     Route::post('/split-order/{orderNumber}', [ProcessOrderController::class, 'splitOrder'])->middleware(RequireRole::class.':admin,control,vendedor');
     Route::get('/order-export/{orderNumber}', [ProcessOrderController::class, 'exportOrder'])->middleware(RequireRole::class.':admin,control,vendedor');

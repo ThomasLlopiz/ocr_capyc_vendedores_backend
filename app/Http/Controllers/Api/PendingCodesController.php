@@ -14,19 +14,23 @@ class PendingCodesController extends Controller
     public function index(Request $request)
     {
         abort_unless(in_array($request->user()->role, ['admin', 'control', 'operador'], true), 403);
+        $request->validate(['document_id' => 'sometimes|integer|min:1']);
         $rows = collect();
         $active = \App\Services\DocumentWorkflow::activeDocuments();
         $processingTimes = DocumentTimeline::processingTimes();
-        foreach (DocumentoOcr::whereIn('status', ['review', 'accepted'])->orderByDesc('updated_at')->cursor() as $document) {
+        foreach (DocumentoOcr::whereIn('status', ['review', 'accepted'])->when($request->filled('document_id'), fn ($q) => $q->whereKey($request->integer('document_id')))->orderByDesc('updated_at')->cursor() as $document) {
             if (isset($active[$document->id]) || \App\Services\DocumentWorkflow::stage($document) !== 'codes') {
                 continue;
             }
             $data = $document->extracted ?? [];
+            if (empty($data['articulos'])) {
+                $rows->push(['id' => $document->id.':empty', 'document_id' => $document->id, 'pdf' => $document->original_name, 'customer_order' => $data['oc_cliente'] ?? '', 'company' => $data['empresa'] ?? '', 'client' => $data['codigo'] ?? '', 'state' => 'unverified', 'reason' => 'No se encontraron artículos para validar.', 'processed_at' => DocumentTimeline::processedAt($document, $processingTimes)]);
+            }
             if (! \App\Services\DocumentWorkflow::issues($document)) {
                 $rows->push(['id' => $document->id.':ready', 'document_id' => $document->id, 'pdf' => $document->original_name,
                     'customer_order' => $data['oc_cliente'] ?? '', 'company' => $data['empresa'] ?? '', 'client' => $data['codigo'] ?? '',
                     'product' => '', 'quantity' => '', 'unit' => '', 'state' => 'ready', 'is_ready' => true,
-                    'reason' => 'Códigos validados; falta enviar a Verificar OC.', 'processed_at' => DocumentTimeline::processedAt($document, $processingTimes)]);
+                    'reason' => 'Códigos validados; falta enviar a Verificar PV.', 'processed_at' => DocumentTimeline::processedAt($document, $processingTimes)]);
             }
             foreach ($data['articulos'] ?? [] as $index => $article) {
                 $issue = ArticleVerification::issue($article);

@@ -27,15 +27,19 @@ class ArticleVerification
         return null;
     }
 
-    public static function headerIssues(array $data): array
+    public static function headerIssues(array $data, bool $ocrAdvance = false): array
     {
         $issues = [];
-        foreach (['empresa' => 'empresa', 'codigo' => 'código de cliente', 'tienda' => 'tienda', 'filial' => 'filial', 'vendedor' => 'vendedor comercial', 'oc_cliente' => 'OC del cliente'] as $field => $label) {
+        $fields = ['empresa' => 'empresa', 'codigo' => 'código de cliente', 'tienda' => 'tienda', 'filial' => 'filial', 'vendedor' => 'vendedor comercial', 'oc_cliente' => 'OC del cliente'];
+        if ($ocrAdvance) {
+            unset($fields['oc_cliente']);
+        }
+        foreach ($fields as $field => $label) {
             if (! filled($data[$field] ?? null) || preg_match('/^0+$/', (string) $data[$field])) {
                 $issues[] = 'Falta '.$label;
             }
         }
-        if (empty($data['articulos'])) {
+        if (! $ocrAdvance && empty($data['articulos'])) {
             $issues[] = 'Faltan artículos';
         }
 

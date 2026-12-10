@@ -50,7 +50,7 @@ class FourStageWorkflowTest extends WorkflowTestCase
         $this->asRole('operador');
         $this->getJson('/api/documents?scope=codes')->assertJsonPath('total', 1);
         $this->getJson('/api/documents/'.$document->id.'/pdf')->assertNotFound(); // Authorized, synthetic PDF omitted.
-        $this->postJson('/api/documents/'.$document->id.'/advance')->assertJsonPath('workflow_stage', 'codes');
+        $this->postJson('/api/documents/'.$document->id.'/advance')->assertUnprocessable();
         $this->postJson('/api/documents/'.$document->id.'/orders')->assertForbidden();
         $this->putJson('/api/documents/'.$document->id.'/seller-items', ['articulos' => [['Codigo' => '327F-Ñ', 'cant.' => '400.5', '_found' => 'unverified']]])->assertOk();
         $this->postJson('/api/documents/'.$document->id.'/verify-products')->assertOk()->assertJsonPath('extracted.articulos.0._found', 'ok');

@@ -12,7 +12,7 @@ class WorkflowDashboard
     public const STAGES = [
         'unprocessed' => 'Sin procesar', 'ocr_error' => 'Error de OCR', 'code_issue' => 'Pendiente de validar códigos',
         'unverified' => 'Pendiente de verificar',
-        'csv_pending' => 'Pendiente de generar CSV', 'csv_generated' => 'CSV generado — Pendiente en TOTVS', 'incorporated' => 'Incorporadas en TOTVS',
+        'csv_pending' => 'Pendiente de generar CSV', 'csv_generated' => 'CSV generado — Pendiente en TOTVS', 'incorporated' => 'Incorporados en TOTVS',
     ];
 
     public function rows(object $user): \Illuminate\Support\Collection
@@ -62,12 +62,12 @@ class WorkflowDashboard
             } elseif (in_array($document->status, ['pending', 'queued', 'processing'], true)) {
                 $row += ['state' => 'unprocessed', 'reason' => ['pending' => 'Pendiente de procesamiento OCR', 'queued' => 'OCR en cola', 'processing' => 'OCR en procesamiento'][$document->status]];
             } elseif (DocumentWorkflow::stage($document) === 'codes') {
-                $row += ['state' => 'code_issue', 'reason' => $issues ? count($issues).' artículo(s) afectados: '.implode('; ', array_map(fn ($issue) => $issue['product'].': '.$issue['reason'], $issues)) : 'Códigos validados; falta enviar a Verificar OC.'];
+                $row += ['state' => 'code_issue', 'reason' => $issues ? count($issues).' artículo(s) afectados: '.implode('; ', array_map(fn ($issue) => $issue['product'].': '.$issue['reason'], $issues)) : 'Códigos validados; falta enviar a Verificar PV.'];
             } elseif ($document->status === 'accepted') {
-                $row += ['state' => 'unverified', 'reason' => 'OC aceptada; falta revisar y crear el pedido.'];
+                $row += ['state' => 'unverified', 'reason' => 'PV aceptado; falta revisar y crear el pedido.'];
             } else {
                 $missing = ArticleVerification::headerIssues($data);
-                $row += ['state' => 'unverified', 'reason' => $missing ? implode('; ', $missing) : 'Revisar los datos de Procesar OCR y avanzar la OC.'];
+                $row += ['state' => 'unverified', 'reason' => $missing ? implode('; ', $missing) : 'Revisar los datos de Procesar OCR y avanzar el PV.'];
             }
             $row['url'] = $this->destination($row, $user, $document->status === 'accepted');
             $row['_assigned_seller'] = $document->assigned_seller_code;
@@ -153,17 +153,17 @@ class WorkflowDashboard
             }
         }
         $row['order_number'] = implode(', ', array_column($row['orders'], 'number'));
-        $unconfirmed = array_filter($row['orders'], fn ($order) => $order['article_count'] === 0 || ($order['totvs_status']['state'] ?? 'unknown') !== 'incorporated');
+        $unconfirmed = array_filter($row['orders'], fn ($order) => ($order['totvs_status']['state'] ?? 'unknown') !== 'incorporated');
         $pending = count(array_filter($unconfirmed, fn ($order) => ! $order['generated']));
         $row['state'] = ! $unconfirmed ? 'incorporated' : ($pending ? 'csv_pending' : 'csv_generated');
         $row['reason'] = ! $unconfirmed ? 'Todos los pedidos activos están incorporados en TOTVS.' : ($pending ? $pending.' de '.count($row['orders']).' pedidos pendientes de exportación.' : count($unconfirmed).' de '.count($row['orders']).' pedidos pendientes en TOTVS.');
-        $problems = array_unique(array_map(fn ($order) => in_array($order['totvs_status']['state'] ?? '', ['unknown', 'mismatch'], true) ? $order['totvs_status']['label'].': '.$order['totvs_status']['reason'] : '', $unconfirmed));
+        $problems = array_unique(array_map(fn ($order) => in_array($order['totvs_status']['state'] ?? '', ['unknown'], true) ? $order['totvs_status']['label'].': '.$order['totvs_status']['reason'] : '', $unconfirmed));
         foreach ($problems as $problem) {
             if ($problem) {
                 $row['reason'] .= ' '.$problem;
             }
         }
-        if (array_filter($row['orders'], fn ($order) => $order['article_count'] === 0)) {
+        if ($unconfirmed && array_filter($row['orders'], fn ($order) => $order['article_count'] === 0)) {
             $row['reason'] .= ' Hay pedidos sin artículos activos.';
         }
 

@@ -34,7 +34,7 @@ class TotvsOrderStatusTest extends WorkflowTestCase
         DB::connection('totvs')->table('sc5010')->insert(array_replace($data, $values));
     }
 
-    public function test_csv_is_not_import_and_matching_identity_requires_branch_client_store_and_customer_order(): void
+    public function test_import_requires_only_active_branch_and_number_regardless_of_customer_store_or_purchase_order(): void
     {
         $header = $this->header();
         $this->assertSame('csv_pending', $this->state($this->header(['estado_ocs' => 0])));
@@ -44,25 +44,35 @@ class TotvsOrderStatusTest extends WorkflowTestCase
         foreach (['c5_cliente' => '999999', 'c5_xoccli' => 'ANOTHER-OC', 'c5_lojacli' => '99'] as $column => $value) {
             DB::connection('totvs')->table('sc5010')->where('c5_filial', '010104')->delete();
             $this->incorporate($header, [$column => $value]);
-            $this->assertSame('mismatch', $this->state($header));
+            $this->assertSame('incorporated', $this->state($header));
         }
         DB::connection('totvs')->table('sc5010')->where('c5_filial', '010104')->delete();
         $this->incorporate($header, ['c5_num' => '000010   ', 'c5_xoccli' => 'TEST-OC   ']);
         $this->assertSame('incorporated', $this->state($header));
-        $this->assertSame('unknown', $this->state($this->header(['c5_xoccli' => ''])));
+        $this->assertSame('incorporated', $this->state($this->header(['c5_cliente' => '', 'c5_lojacli' => '', 'c5_xoccli' => ''])));
     }
 
-    public function test_logical_deletions_ambiguous_numbers_and_connection_failures_never_confirm_an_import(): void
+    public function test_only_active_record_flag_matters_and_duplicate_active_matches_confirm_existence(): void
     {
         $header = $this->header();
-        $this->incorporate($header, ['d_e_l_e_t_' => '*']);
         $this->incorporate($header, ['r_e_c_d_e_l_' => 1]);
         $this->assertSame('csv_generated', $this->state($header));
+        $this->incorporate($header, ['d_e_l_e_t_' => '*']);
+        $this->assertSame('incorporated', $this->state($header));
         $this->incorporate($header);
-        $this->incorporate($header);
-        $this->assertSame('mismatch', $this->state($header));
+        $this->assertSame('incorporated', $this->state($header));
         DB::connection('totvs')->statement('DROP TABLE sc5010'); // Only the isolated test database.
         $this->assertSame('unknown', $this->state($header));
+    }
+
+    public function test_only_the_four_supported_statuses_are_returned_and_legacy_comparison_cache_is_not_used(): void
+    {
+        $this->assertSame(['csv_pending', 'csv_generated', 'incorporated', 'unknown'], array_keys(TotvsOrderStatus::LABELS));
+        $header = $this->header();
+        $identity = collect([[$header->c5_filial, $header->c5_num, $header->c5_cliente, $header->c5_lojacli, $header->c5_xoccli, 1]]);
+        Cache::put('totvs-orders:initial:'.hash('sha256', $identity->toJson()), ['010104:000010' => ['state' => 'mismatch']], 30);
+        $this->incorporate($header, ['c5_cliente' => '', 'c5_lojacli' => '', 'c5_xoccli' => '']);
+        $this->assertSame('incorporated', $this->state($header, false));
     }
 
     public function test_manual_refresh_bypasses_cache_without_changing_local_export_state_or_totvs_records(): void
@@ -89,10 +99,10 @@ class TotvsOrderStatusTest extends WorkflowTestCase
             DB::table('document_order_links')->insert(['filial' => '010104', 'order_number' => $number, 'document_id' => $document->id]);
         }
         $this->getJson('/api/workflow-dashboard')->assertJsonPath('counts.csv_generated', 1)->assertJsonPath('total', 1);
-        $this->incorporate($this->header());
+        $this->incorporate($this->header(), ['c5_cliente' => 'OTHER', 'c5_lojacli' => '99', 'c5_xoccli' => 'OTHER-OC']);
         Cache::flush();
         $this->getJson('/api/workflow-dashboard')->assertJsonPath('counts.incorporated', 0)->assertJsonPath('data.0.reason', '1 de 2 pedidos pendientes en TOTVS.');
-        $this->incorporate($this->header(['c5_num' => '000011']));
+        $this->incorporate($this->header(['c5_num' => '000011']), ['c5_cliente' => 'OTHER', 'c5_xoccli' => 'OTHER-OC']);
         Cache::flush();
         $this->getJson('/api/workflow-dashboard')->assertJsonPath('counts.incorporated', 1)->assertJsonPath('total', 0);
     }

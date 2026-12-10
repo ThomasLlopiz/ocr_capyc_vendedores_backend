@@ -9,6 +9,10 @@ class DocumentWorkflow
 {
     public static function issues(DocumentoOcr $document): array
     {
+        if (empty($document->extracted['articulos'])) {
+            return [['state' => 'unverified', 'reason' => 'No se encontraron artículos para validar.']];
+        }
+
         return array_values(array_filter(array_map(fn ($article) => ArticleVerification::issue($article), $document->extracted['articulos'] ?? [])));
     }
 

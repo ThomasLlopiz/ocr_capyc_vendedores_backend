@@ -137,26 +137,18 @@ class EspacioTrabajoController extends Controller
             'filial' => 'nullable|string|max:9',
             'vendedor' => 'required|string|max:6',
             'oc_cliente' => 'nullable|string|max:90',
-            'articulos' => 'required|array|min:1',
+            'articulos' => 'present|array',
             'diagnostico' => 'nullable|array',
         ]);
 
         foreach ($data['articulos'] as $item) {
-            abort_unless(
-                is_array($item)
-                && filled($item['Codigo'] ?? null)
-                && strlen((string) $item['Codigo']) <= 40
-                && is_numeric($item['cant.'] ?? null)
-                && (float) $item['cant.'] > 0,
-                422,
-                'Código o cantidad inválidos'
-            );
+            abort_unless(is_array($item) && strlen((string) ($item['Codigo'] ?? '')) <= 40, 422, 'Artículo inválido');
         }
 
         $previous = $document->extracted['articulos'] ?? [];
         foreach ($data['articulos'] as $index => &$item) {
             $original = $previous[$index] ?? [];
-            $sameCode = trim((string) ($original['Codigo'] ?? '')) === trim((string) $item['Codigo']);
+            $sameCode = trim((string) ($original['Codigo'] ?? '')) === trim((string) ($item['Codigo'] ?? ''));
             $draftChose = ($item['_found'] ?? '') === 'ok' && filled($item['b1_cod'] ?? null);
 
             foreach ([
@@ -218,7 +210,7 @@ class EspacioTrabajoController extends Controller
             abort_unless(
                 is_array($item)
                 && filled($item['Codigo'] ?? null)
-                && strlen((string) $item['Codigo']) <= 40
+                && strlen((string) ($item['Codigo'] ?? '')) <= 40
                 && is_numeric($item['cant.'] ?? null)
                 && (float) $item['cant.'] > 0,
                 422,
@@ -268,13 +260,13 @@ class EspacioTrabajoController extends Controller
             $original['Codigo'] = trim((string) $input['Codigo']);
             $original['cant.'] = (string) $input['cant.'];
             if (array_key_exists('c6_prcven', $input)) {
-                abort_if((float) $input['c6_prcven'] !== (float) ($original['c6_prcven'] ?? 0), 422, 'Actualizá los precios desde OC procesadas.');
+                abort_if((float) $input['c6_prcven'] !== (float) ($original['c6_prcven'] ?? 0), 422, 'Actualizá los precios desde PV procesados.');
             }
             $extracted['articulos'][$index] = $original;
         }
 
         if (array_key_exists('c5_tabela', $data)) {
-            abort_if(trim((string) $data['c5_tabela']) !== trim((string) ($extracted['c5_tabela'] ?? '')), 422, 'Seleccioná la tabla de precios desde OC procesadas.');
+            abort_if(trim((string) $data['c5_tabela']) !== trim((string) ($extracted['c5_tabela'] ?? '')), 422, 'Seleccioná la tabla de precios desde PV procesados.');
         }
         $document->update(['extracted' => $extracted]);
 
@@ -295,12 +287,13 @@ class EspacioTrabajoController extends Controller
             abort_if(isset(DocumentWorkflow::activeDocuments()[$document->id]), 409, 'El documento ya tiene un pedido activo.');
             abort_unless(in_array($document->status, ['review', 'accepted'], true), 409, 'El OCR debe finalizar antes de avanzar.');
             $data = $document->extracted ?? [];
-            abort_if($missing = ArticleVerification::headerIssues($data), 422, implode('; ', $missing));
+            abort_if($missing = ArticleVerification::headerIssues($data, true), 422, implode('; ', $missing));
+            $fromCodes = DocumentWorkflow::stage($document) === 'codes';
             $this->verifyProducts($request, $document);
             $document->refresh();
             $data = $document->extracted;
             $issues = DocumentWorkflow::issues($document);
-            if ($request->routeIs('documents.accept')) {
+            if ($fromCodes || $request->routeIs('documents.accept')) {
                 abort_if($issues, 422, 'Verificá todos los productos antes de continuar.');
             }
             $data['_workflow_stage'] = $issues ? 'codes' : 'verification';
@@ -530,7 +523,7 @@ class EspacioTrabajoController extends Controller
     {
         $this->canView($request, $document);
         abort_unless(in_array($this->role($request), ['admin', 'control', 'vendedor', 'verificador'], true), 403);
-        abort_unless($document->status === 'accepted' && DocumentWorkflow::stage($document) === 'verification', 409, 'La OC debe tener todos los códigos validados.');
+        abort_unless($document->status === 'accepted' && DocumentWorkflow::stage($document) === 'verification', 409, 'El PV debe tener todos los códigos validados.');
         abort_if($missing = ArticleVerification::headerIssues($document->extracted ?? []), 422, implode('; ', $missing));
 
         $extracted = $document->extracted ?? [];
