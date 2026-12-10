@@ -16,7 +16,8 @@ class VerificationRoleTest extends WorkflowTestCase
     {
         $this->asRole('verificador');
         $first = $this->document([$this->verifiedArticle()], ['status' => 'accepted', 'seller_portfolio' => true, 'assigned_seller_code' => '000001']);
-        $second = $this->document([$this->verifiedArticle()], ['status' => 'accepted', 'seller_portfolio' => true, 'assigned_seller_code' => '999999']);
+        $second = $this->document([array_replace($this->verifiedArticle(), ['c6_prcven' => 3])], ['status' => 'accepted', 'seller_portfolio' => true, 'assigned_seller_code' => '999999']);
+        $second->update(['extracted' => array_replace($second->extracted, ['c5_tabela' => 'AFB'])]);
         $review = $this->document([$this->verifiedArticle()]);
         $this->getJson('/api/documents?scope=verification')->assertOk()->assertJsonPath('total', 2);
         $this->getJson('/api/documents/'.$second->id)->assertOk();
@@ -56,11 +57,15 @@ class VerificationRoleTest extends WorkflowTestCase
     public function test_acceptance_rejects_unresolved_products_and_missing_required_fields(): void
     {
         $this->asRole('control');
-        foreach ([['Codigo' => 'MISSING', '_found' => 'missing'], array_replace($this->verifiedArticle(), ['b1_xesp' => 0])] as $article) {
+        foreach ([['Codigo' => 'MISSING', '_found' => 'missing'], array_replace($this->verifiedArticle(), ['b1_xesp' => 0])] as $index => $article) {
+            if ($index === 1) {
+                \Illuminate\Support\Facades\DB::connection('totvs')->table('sb1010')->update(['b1_xesp' => 0]);
+            }
             $document = $this->document([$article]);
             $this->postJson('/api/documents/'.$document->id.'/accept')->assertUnprocessable();
             $this->assertSame('review', $document->fresh()->status);
         }
+        \Illuminate\Support\Facades\DB::connection('totvs')->table('sb1010')->update(['b1_xesp' => 20]);
         $document = $this->document([$this->verifiedArticle()]);
         $document->update(['extracted' => array_replace($document->extracted, ['filial' => '0'])]);
         $this->postJson('/api/documents/'.$document->id.'/accept')->assertUnprocessable();

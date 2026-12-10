@@ -40,15 +40,18 @@ class WorkflowDashboardTest extends WorkflowTestCase
         $this->order($pending, '000010');
         $complete = $this->document([$this->verifiedArticle()], ['status' => 'accepted']);
         $this->order($complete, '000011', 1);
+        $imported = $this->document([$this->verifiedArticle()], ['status' => 'accepted']);
+        $this->order($imported, '000012', 1);
+        DB::connection('totvs')->table('sc5010')->insert(['c5_filial' => '010104', 'c5_num' => '000012', 'c5_cliente' => '003426', 'c5_lojacli' => '17', 'c5_xoccli' => 'TEST-OC']);
         $response = $this->getJson('/api/workflow-dashboard')->assertOk()->assertJsonPath('total', 7);
         foreach (array_keys(WorkflowDashboard::STAGES) as $stage) {
-            $response->assertJsonPath('counts.'.$stage, 1);
+            $response->assertJsonPath('counts.'.$stage, $stage === 'unverified' ? 2 : 1);
         }
         $rows = collect($response->json('data'))->keyBy('state');
         $this->assertStringContainsString('No se pudieron extraer cantidades', $rows['ocr_error']['reason']);
         $this->assertSame('/verificacion?document='.$rows['unverified']['document_id'], $rows['unverified']['url']);
         $this->assertStringContainsString('filial=010104', $rows['csv_pending']['url']);
-        $this->assertStringContainsString('no confirma importación', $rows['csv_generated']['reason']);
+        $this->assertStringContainsString('pendientes en TOTVS', $rows['csv_generated']['reason']);
     }
 
     public function test_split_is_complete_only_when_all_active_orders_have_csv_and_branch_is_part_of_identity(): void
@@ -75,10 +78,10 @@ class WorkflowDashboardTest extends WorkflowTestCase
         for ($i = 0; $i < 26; $i++) {
             $this->document([$this->verifiedArticle()], ['original_name' => 'sample-'.$i.'.pdf']);
         }
-        $this->getJson('/api/workflow-dashboard')->assertOk()->assertJsonPath('total', 26)->assertJsonPath('counts.ready', 26)->assertJsonCount(20, 'data');
-        $this->getJson('/api/workflow-dashboard?page=2')->assertJsonPath('counts.ready', 26)->assertJsonCount(6, 'data');
-        $this->getJson('/api/workflow-dashboard?pdf=sample-25&company=prueba&client=003426&seller=000001&filial=010104&customer_order=TEST-OC&state=ready')->assertJsonPath('total', 1);
-        $this->getJson('/api/workflow-dashboard?state=csv_generated')->assertJsonPath('total', 0)->assertJsonPath('counts.ready', 26);
+        $this->getJson('/api/workflow-dashboard')->assertOk()->assertJsonPath('total', 26)->assertJsonPath('counts.unverified', 26)->assertJsonCount(20, 'data');
+        $this->getJson('/api/workflow-dashboard?page=2')->assertJsonPath('counts.unverified', 26)->assertJsonCount(6, 'data');
+        $this->getJson('/api/workflow-dashboard?pdf=sample-25&company=prueba&client=003426&seller=000001&filial=010104&customer_order=TEST-OC&state=unverified')->assertJsonPath('total', 1);
+        $this->getJson('/api/workflow-dashboard?state=csv_generated')->assertJsonPath('total', 0)->assertJsonPath('counts.unverified', 26);
     }
 
     public function test_navigation_respects_roles_and_unknown_roles_are_denied(): void
@@ -89,7 +92,7 @@ class WorkflowDashboardTest extends WorkflowTestCase
         $this->getJson('/api/workflow-dashboard')->assertForbidden();
         $this->asRole('control');
         $rows = collect($this->getJson('/api/workflow-dashboard')->assertOk()->json('data'))->keyBy('state');
-        $this->assertStringContainsString('/procesar-ocr?', $rows['ready']['url']);
+        $this->assertSame(2, $this->getJson('/api/workflow-dashboard')->json('counts.unverified'));
         $this->assertSame('/verificacion?document='.$accepted->id, $rows['unverified']['url']);
         $this->asRole('user');
         $this->getJson('/api/workflow-dashboard')->assertForbidden();
@@ -101,7 +104,7 @@ class WorkflowDashboardTest extends WorkflowTestCase
         $document = $this->document([array_replace($this->verifiedArticle(), ['c6_prcven' => 3])]);
         $this->postJson('/api/documents/'.$document->id.'/accept')->assertOk();
         $this->asRole('verificador');
-        $this->postJson('/api/buscar-precio', ['codtab' => 'AFB', 'codpro' => '327F-Ñ'])->assertOk()->assertJsonPath('precio', 3);
+        $this->postJson('/api/buscar-precio', ['codtab' => 'AFB', 'codpro' => '327F-Ñ'])->assertForbidden();
         $document->update(['extracted' => array_replace($document->extracted, ['c5_tabela' => 'AFB'])]);
         $this->postJson('/api/documents/'.$document->id.'/orders')->assertCreated()->assertJsonPath('order_number', '000001');
         $this->postJson('/api/documents/'.$document->id.'/orders')->assertStatus(409);
@@ -177,8 +180,8 @@ class WorkflowDashboardTest extends WorkflowTestCase
         $data['articulos'][0]['Codigo'] = '327F-Ñ';
         $this->putJson('/api/documents/'.$document->id, $data)->assertOk();
         $this->postJson('/api/documents/'.$document->id.'/verify-products')->assertOk()->assertJsonPath('extracted.articulos.0._found', 'ok');
-        $this->getJson('/api/pending-codes')->assertJsonPath('total', 0);
-        $this->getJson('/api/workflow-dashboard')->assertJsonPath('data.0.state', 'ready');
+        $this->getJson('/api/pending-codes')->assertJsonPath('data.0.state', 'ready');
+        $this->getJson('/api/workflow-dashboard')->assertJsonPath('data.0.state', 'code_issue');
         $this->postJson('/api/documents/'.$document->id.'/accept')->assertOk();
         $this->asRole('verificador');
         $this->getJson('/api/documents?scope=verification')->assertJsonPath('total', 1);

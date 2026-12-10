@@ -7,10 +7,12 @@ use Illuminate\Support\Facades\DB;
 
 class WorkflowDashboard
 {
+    private array $totvs = [];
+
     public const STAGES = [
-        'unprocessed' => 'Sin procesar', 'ocr_error' => 'Error de OCR', 'code_issue' => 'Código no encontrado',
-        'ready' => 'Pendiente de enviar a verificación', 'unverified' => 'Sin verificar',
-        'csv_pending' => 'Sin generar CSV', 'csv_generated' => 'CSV generado',
+        'unprocessed' => 'Sin procesar', 'ocr_error' => 'Error de OCR', 'code_issue' => 'Pendiente de validar códigos',
+        'unverified' => 'Pendiente de verificar',
+        'csv_pending' => 'Pendiente de generar CSV', 'csv_generated' => 'CSV generado — Pendiente en TOTVS', 'incorporated' => 'Incorporadas en TOTVS',
     ];
 
     public function rows(object $user): \Illuminate\Support\Collection
@@ -20,6 +22,7 @@ class WorkflowDashboard
         $db = DB::connection('ocr_capyc_vendedores');
         $headers = $db->table('sc5010')->where('r_e_c_d_e_l_', 0)->whereRaw("TRIM(COALESCE(d_e_l_e_t_, '')) <> ?", ['*'])->get();
         [$headers, $owners] = OrderDocumentRelations::associate($documents, $headers);
+        $this->totvs = app(TotvsOrderStatus::class)->check($headers);
         $counts = $db->table('sc6010')->where('r_e_c_d_e_l_', 0)->whereRaw("TRIM(COALESCE(d_e_l_e_t_, '')) <> ?", ['*'])
             ->selectRaw('TRIM(c6_filial) as filial, TRIM(c6_num) as num, COUNT(*) as total')
             ->groupByRaw('TRIM(c6_filial), TRIM(c6_num)')->get()->keyBy(fn ($row) => OrderDocumentRelations::key($row->filial, $row->num));
@@ -45,6 +48,7 @@ class WorkflowDashboard
             $event = $events->get('document:'.$document->id);
             $row = [
                 'id' => 'document:'.$document->id, 'document_id' => $document->id, 'pdf' => $document->original_name,
+                'workflow_stage' => DocumentWorkflow::stage($document),
                 'customer_order' => $data['oc_cliente'] ?? '', 'company' => $data['empresa'] ?? '', 'client' => $data['codigo'] ?? '',
                 'store' => $data['tienda'] ?? '', 'filial' => $data['filial'] ?? '', 'seller' => $data['vendedor'] ?? $document->assigned_seller_code ?? '',
                 'article_count' => count($articles), 'processed_at' => DocumentTimeline::processedAt($document, $processingTimes),
@@ -57,13 +61,13 @@ class WorkflowDashboard
                 $row += ['state' => 'ocr_error', 'reason' => $document->error ?: 'El OCR no pudo extraer artículos, códigos o cantidades.'];
             } elseif (in_array($document->status, ['pending', 'queued', 'processing'], true)) {
                 $row += ['state' => 'unprocessed', 'reason' => ['pending' => 'Pendiente de procesamiento OCR', 'queued' => 'OCR en cola', 'processing' => 'OCR en procesamiento'][$document->status]];
-            } elseif ($issues) {
-                $row += ['state' => 'code_issue', 'reason' => count($issues).' artículo(s) afectados: '.implode('; ', array_map(fn ($issue) => $issue['product'].': '.$issue['reason'], $issues))];
+            } elseif (DocumentWorkflow::stage($document) === 'codes') {
+                $row += ['state' => 'code_issue', 'reason' => $issues ? count($issues).' artículo(s) afectados: '.implode('; ', array_map(fn ($issue) => $issue['product'].': '.$issue['reason'], $issues)) : 'Códigos validados; falta enviar a Verificar OC.'];
             } elseif ($document->status === 'accepted') {
                 $row += ['state' => 'unverified', 'reason' => 'OC aceptada; falta revisar y crear el pedido.'];
             } else {
                 $missing = ArticleVerification::headerIssues($data);
-                $row += ['state' => 'ready', 'reason' => $missing ? implode('; ', $missing) : 'Documento listo; falta aceptar y enviar a OC Verificación.'];
+                $row += ['state' => 'unverified', 'reason' => $missing ? implode('; ', $missing) : 'Revisar los datos de Procesar OCR y avanzar la OC.'];
             }
             $row['url'] = $this->destination($row, $user, $document->status === 'accepted');
             $row['_assigned_seller'] = $document->assigned_seller_code;
@@ -135,11 +139,12 @@ class WorkflowDashboard
 
     private function withOrders(array $row, $headers, $counts, $events): array
     {
+        $row['workflow_stage'] = 'processed';
         $row['orders'] = [];
         foreach ($headers as $header) {
             $key = OrderDocumentRelations::key($header->c5_filial, $header->c5_num);
             $items = (int) ($counts->get($key)?->total ?? 0);
-            $row['orders'][] = ['filial' => trim($header->c5_filial), 'number' => trim($header->c5_num), 'generated' => (int) ($header->estado_ocs ?? 0) === 1 && $items > 0, 'article_count' => $items];
+            $row['orders'][] = ['filial' => trim($header->c5_filial), 'number' => trim($header->c5_num), 'generated' => (int) ($header->estado_ocs ?? 0) === 1 && $items > 0, 'article_count' => $items, 'totvs_status' => $this->totvs[$key] ?? null];
             $event = $events->get('order:'.$key);
             $updated = $event?->created_at ?? $header->updated_at ?? $header->created_at ?? null;
             if ($updated && (! $row['updated_at'] || strtotime($updated) >= strtotime($row['updated_at']))) {
@@ -148,9 +153,16 @@ class WorkflowDashboard
             }
         }
         $row['order_number'] = implode(', ', array_column($row['orders'], 'number'));
-        $pending = count(array_filter($row['orders'], fn ($order) => ! $order['generated']));
-        $row['state'] = $pending ? 'csv_pending' : 'csv_generated';
-        $row['reason'] = $pending ? $pending.' de '.count($row['orders']).' pedidos pendientes de exportación.' : 'Todos los pedidos activos tienen CSV generado. Finalizado en AutoXtract; no confirma importación en TOTVS.';
+        $unconfirmed = array_filter($row['orders'], fn ($order) => $order['article_count'] === 0 || ($order['totvs_status']['state'] ?? 'unknown') !== 'incorporated');
+        $pending = count(array_filter($unconfirmed, fn ($order) => ! $order['generated']));
+        $row['state'] = ! $unconfirmed ? 'incorporated' : ($pending ? 'csv_pending' : 'csv_generated');
+        $row['reason'] = ! $unconfirmed ? 'Todos los pedidos activos están incorporados en TOTVS.' : ($pending ? $pending.' de '.count($row['orders']).' pedidos pendientes de exportación.' : count($unconfirmed).' de '.count($row['orders']).' pedidos pendientes en TOTVS.');
+        $problems = array_unique(array_map(fn ($order) => in_array($order['totvs_status']['state'] ?? '', ['unknown', 'mismatch'], true) ? $order['totvs_status']['label'].': '.$order['totvs_status']['reason'] : '', $unconfirmed));
+        foreach ($problems as $problem) {
+            if ($problem) {
+                $row['reason'] .= ' '.$problem;
+            }
+        }
         if (array_filter($row['orders'], fn ($order) => $order['article_count'] === 0)) {
             $row['reason'] .= ' Hay pedidos sin artículos activos.';
         }
@@ -163,8 +175,11 @@ class WorkflowDashboard
         if ($row['orders']) {
             return '/ordenes?'.http_build_query(['filial' => $row['orders'][0]['filial'], 'pedido' => $row['orders'][0]['number']]);
         }
-        if ($row['state'] === 'unverified' || ($accepted && $row['state'] === 'code_issue')) {
-            return in_array($user->role, ['admin', 'control', 'verificador', 'operador', 'vendedor'], true) ? '/verificacion?document='.$row['document_id'] : null;
+        if ($row['state'] === 'code_issue') {
+            return in_array($user->role, ['admin', 'control', 'operador'], true) ? '/codigos-pendientes?document='.$row['document_id'] : null;
+        }
+        if ($row['state'] === 'unverified' && $accepted) {
+            return in_array($user->role, ['admin', 'control', 'verificador', 'vendedor'], true) ? '/verificacion?document='.$row['document_id'] : null;
         }
         if (! in_array($user->role, ['admin', 'control'], true)) {
             return null;

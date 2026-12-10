@@ -39,6 +39,7 @@ class DespachadorOcr
         try {
             $result = $this->ejecutarCli($pdfPath, $configs);
             $result['_processed_at'] = now()->toIso8601String();
+            $result['_workflow_stage'] = 'ocr';
 
             $document->update([
                 'status' => DocumentoOcr::STATUS_REVIEW,

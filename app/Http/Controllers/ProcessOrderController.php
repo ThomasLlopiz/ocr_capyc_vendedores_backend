@@ -172,6 +172,7 @@ class ProcessOrderController extends Controller
                 ->select([
                     'a1_cod',
                     'a1_loja',
+                    'a1_tabela',
                     'a1_nome',
                     'a1_tipo',
                     'a1_cond',
@@ -179,6 +180,7 @@ class ProcessOrderController extends Controller
                     'a1_pais',
                 ])
                 ->where('a1_cod', $clientCode)
+                ->where('a1_loja', $store)
                 ->first();
 
             if (!$client) {
@@ -188,6 +190,7 @@ class ProcessOrderController extends Controller
 
             // Convertir WIN1252 → UTF-8 para campos de texto de TOTVS
             $client = Totvs::obj($client);
+            if (!filled($request->input('c5_tabela')) && filled($client->a1_tabela ?? null)) $c5_tabela = trim($client->a1_tabela);
 
             $orderNumber = $this->generateOrderNumber($filial);
 

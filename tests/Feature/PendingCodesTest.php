@@ -6,6 +6,12 @@ use Tests\WorkflowTestCase;
 
 class PendingCodesTest extends WorkflowTestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->prepareOrders();
+    }
+
     public function test_pending_articles_are_individual_read_only_and_disappear_when_corrected(): void
     {
         $this->asRole('admin');
@@ -37,7 +43,7 @@ class PendingCodesTest extends WorkflowTestCase
     public function test_pending_list_permissions(): void
     {
         $this->asRole('verificador');
-        $this->getJson('/api/pending-codes')->assertOk();
+        $this->getJson('/api/pending-codes')->assertForbidden();
         $this->asRole('vendedor');
         $this->getJson('/api/pending-codes')->assertForbidden();
     }

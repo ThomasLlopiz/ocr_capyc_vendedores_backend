@@ -79,7 +79,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/documents/{document}', [EspacioTrabajoController::class, 'showDocument']);
     Route::put('/documents/{document}', [EspacioTrabajoController::class, 'saveDocument']);
     Route::put('/documents/{document}/seller-items', [EspacioTrabajoController::class, 'saveSellerItems']);
-    Route::post('/documents/{document}/accept', [EspacioTrabajoController::class, 'accept']);
+    Route::post('/documents/{document}/accept', [EspacioTrabajoController::class, 'accept'])->name('documents.accept');
+    Route::post('/documents/{document}/advance', [EspacioTrabajoController::class, 'advance']);
     Route::post('/documents/{document}/retry', [EspacioTrabajoController::class, 'retry']);
     Route::post('/documents/{document}/verify-products', [EspacioTrabajoController::class, 'verifyProducts']);
     Route::post('/documents/{document}/orders', [EspacioTrabajoController::class, 'createOrders']);
@@ -94,10 +95,11 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::match(['get', 'post'], '/empresas/buscar', [EmpresaController::class, 'buscarCodigo']);
     Route::post('/empresas/buscar-nombre', [EmpresaController::class, 'buscarPorNombre']);
     Route::post('/buscar-codigo', [SB1Controller::class, 'buscarCodigo']);
-    Route::post('/buscar-precio', [PrecioController::class, 'buscarPrecio']);
+    Route::post('/buscar-precio', [PrecioController::class, 'buscarPrecio'])->middleware(RequireRole::class.':admin,control,vendedor');
     Route::get('/da0_datate', [DA0DatateController::class, 'index']);
 
     // --- SC5/SC6 (para Ordenes.jsx) ---
+    Route::get('/orders/{filial}/{number}/totvs', [SC5010Controller::class, 'totvsStatus'])->middleware(RequireRole::class.':admin,control,vendedor');
     Route::post('/create-order', [ProcessOrderController::class, 'createOrder'])->middleware(RequireRole::class.':admin,control,vendedor');
     Route::post('/split-order/{orderNumber}', [ProcessOrderController::class, 'splitOrder'])->middleware(RequireRole::class.':admin,control,vendedor');
     Route::get('/order-export/{orderNumber}', [ProcessOrderController::class, 'exportOrder'])->middleware(RequireRole::class.':admin,control,vendedor');

@@ -30,7 +30,7 @@ class ArticleVerification
     public static function headerIssues(array $data): array
     {
         $issues = [];
-        foreach (['codigo' => 'código de cliente', 'filial' => 'filial', 'vendedor' => 'vendedor comercial'] as $field => $label) {
+        foreach (['empresa' => 'empresa', 'codigo' => 'código de cliente', 'tienda' => 'tienda', 'filial' => 'filial', 'vendedor' => 'vendedor comercial', 'oc_cliente' => 'OC del cliente'] as $field => $label) {
             if (! filled($data[$field] ?? null) || preg_match('/^0+$/', (string) $data[$field])) {
                 $issues[] = 'Falta '.$label;
             }

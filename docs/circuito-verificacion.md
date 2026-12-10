@@ -1,30 +1,30 @@
-# Circuito de verificación y seguimiento
+# Circuito de OC y comprobación de TOTVS
 
-## Migración y publicación
+## Etapas
 
-Antes de publicar el backend y reiniciar los trabajadores OCR, ejecutar desde `apiocr`:
+1. **Procesar OCR**: Control o Administrador procesa el PDF y completa empresa, cliente, tienda, filial, vendedor y OC. Al pulsar **Avanzar OC**, el backend vuelve a consultar SB1010: si hay problemas pasa a Validar códigos; si todos los artículos son válidos pasa directamente a Verificar OC. Los datos obligatorios incompletos impiden avanzar.
+2. **Validar códigos**: Operador, Control o Administrador abre la OC desde **Validar**, consulta su PDF, corrige códigos, guarda, verifica y elige entre coincidencias. **Enviar a Verificar OC** requiere todos los artículos válidos. Una OC con códigos resueltos permanece disponible para el envío explícito.
+3. **Verificar OC**: Verificador, Control o Administrador revisa todas las OC válidas, independientemente del vendedor comercial. Puede corregir cantidades, revisar embalaje y crear el pedido. No muestra Historial, selección de tabla ni búsqueda de precios. Conserva la tabla guardada; si falta, la creación utiliza `SA1010.a1_tabela` del cliente y tienda correspondientes, con el valor de respaldo existente.
+4. **OC procesadas**: conserva PDF, edición, selección de tabla, búsqueda de precios, división, TES y CSV. La creación mantiene su transacción y el bloqueo del documento para evitar duplicados. Pedidos e ítems se identifican por filial/número/ítem.
 
-```sh
-php artisan migrate --database=ocr_capyc_vendedores --path=database/migrations/2026_12_04_120000_create_document_workflow_tracking.php
-```
+El rol vendedor anterior conserva compatibilidad con su cartera. Los roles nuevos no requieren códigos comerciales. Usuarios y Configuración OCR siguen reservados al administrador.
 
-Esta migración crea únicamente `document_order_links` y `workflow_events` en la base local. No modifica SC5010, SC6010, tablas maestras ni pedidos históricos. No requiere alterar el esquema de usuarios: `role` admite el valor `verificador`. Asignarlo desde Usuarios con una cuenta administradora. La migración de embalaje existente no forma parte de este cambio.
+## Persistencia y publicación
 
-Compilar el frontend con `npm run build` desde `page-reactocr`. Mantener la configuración actual de acceso a TOTVS y a la carpeta de entrada. Validar el circuito con datos de prueba en el entorno PostgreSQL de integración antes de publicar; las pruebas automatizadas del backend utilizan SQLite aislado y los navegadores interceptan las API.
+No se necesita una migración nueva para este cambio. Las transiciones explícitas guardan `extracted._workflow_stage` (`ocr`, `codes`, `verification`) y reutilizan los estados `review`/`accepted`. Los documentos anteriores se clasifican a partir de sus datos sin actualizarlos por leer un listado. No se ejecuta una conversión masiva ni se cambian pedidos históricos.
 
-## Accesos
+Se requieren las tablas locales de seguimiento y embalaje de la versión anterior. Compilar el frontend con `npm run build` y publicar el backend junto con él; reiniciar los trabajadores OCR para que las extracciones nuevas identifiquen su etapa inicial.
 
-- Administrador: procesamiento, códigos pendientes, verificación, pedidos y dashboard.
-- Operador y Verificador: solamente Códigos pendientes y OC Verificación. Pueden revisar las OC aceptadas, sus PDF, corregir artículos y precios, y crear el pedido desde el documento. No acceden a procesamiento OCR, dashboard, pedidos procesados, usuarios ni configuración OCR.
-- Control (`control`): todas las pantallas operativas, incluido procesamiento OCR, dashboard y pedidos procesados. No accede a Usuarios ni Configuración OCR. Se asigna desde Usuarios sin códigos de vendedor y no requiere migración.
-- Vendedor existente: conserva su cartera y sus datos comerciales; `/vendedores` continúa como alias de `/verificacion`.
+## Comprobación en TOTVS
 
-## Seguimiento
+`TotvsOrderStatus` realiza únicamente SELECT sobre `SC5010` mediante la conexión `totvs`, configurada para `dadospro2310`. Busca filial y número, excluye ambas marcas de baja lógica y compara cliente, tienda y OC. Una coincidencia numérica con datos distintos se informa como diferencia; varias coincidencias activas no se confirman.
 
-`GET /api/pending-codes` devuelve un registro por artículo pendiente. La pantalla es informativa; se corrige y verifica desde Procesamiento de documentos.
+Estados por pedido: pendiente de CSV, CSV generado pendiente en TOTVS, incorporado, diferencia y no se pudo comprobar. Una falla de conexión no se presenta como pedido ausente ni como importación confirmada. No se modifica `estado_ocs` a partir de la consulta: ese campo continúa indicando generación del CSV.
 
-`GET /api/workflow-dashboard` combina documentos OCR, carpeta de entrada, cabeceras e ítems activos. Filtra antes de paginar y calcula indicadores sobre todos los resultados. Ambas pantallas consultan nuevamente cada cuatro segundos.
+Las consultas se agrupan y se conservan en caché durante 30 segundos. OC procesadas actualiza cada 30 segundos. **Comprobar TOTVS** llama a `GET /api/orders/{filial}/{number}/totvs?refresh=1` y omite la caché. La respuesta incluye la hora de comprobación.
 
-Los vínculos nuevos usan filial y número. Para registros anteriores se consultan las trazas guardadas, el PDF con coincidencia inequívoca y las relaciones de división, sin escribir datos históricos. Los pedidos ambiguos permanecen visibles sin atribuirse a otro documento. Una OC dividida finaliza cuando todos sus pedidos activos tienen `estado_ocs = 1` y artículos activos. Esto acredita generación de CSV, no importación en TOTVS.
+## Dashboard y pruebas
 
-Los eventos nuevos permiten mostrar responsable y última actualización. Cuando no existe evidencia histórica del responsable o fecha de procesamiento, no se inventan esos datos.
+El dashboard consulta cada 15 segundos, conserva las siete tarjetas y los gráficos, y muestra solo OC pendientes. Una OC dividida permanece pendiente mientras alguno de sus pedidos activos no esté confirmado. Las completamente incorporadas cuentan exclusivamente en su tarjeta. Se conservan los enlaces **Ver** y el detalle de artículos.
+
+Las pruebas usan SQLite aislado para backend y API simuladas en Playwright. Cubren ambos recorridos, permisos, corrección y selección de códigos, bloqueos/bajas, cajas y pallets, división, TES, PDF, CSV, identificación por filial, diferencias, caída de TOTVS, actualización manual y agregación de pedidos divididos. Antes de publicar, validar la conexión y el esquema reales de PostgreSQL/TOTVS en integración; estas pruebas no conectan con datos productivos.

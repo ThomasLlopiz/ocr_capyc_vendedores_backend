@@ -2,16 +2,17 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Helpers\Totvs;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\ProcessOrderController;
 use App\Models\DocumentoOcr;
+use App\Services\ArticleVerification;
 use App\Services\DespachadorOcr;
+use App\Services\DocumentWorkflow;
 use App\Services\ProductPackaging;
 use App\Services\WorkflowEvents;
-use App\Services\ArticleVerification;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use App\Helpers\Totvs;
 
 class EspacioTrabajoController extends Controller
 {
@@ -40,8 +41,9 @@ class EspacioTrabajoController extends Controller
     private function codes(Request $request): array
     {
         $raw = $request->user()->code;
+
         return array_map(
-            fn($code) => str_pad(trim((string) $code), 6, '0', STR_PAD_LEFT),
+            fn ($code) => str_pad(trim((string) $code), 6, '0', STR_PAD_LEFT),
             is_array($raw) ? $raw : ($raw ? [$raw] : [])
         );
     }
@@ -52,7 +54,9 @@ class EspacioTrabajoController extends Controller
             return;
         }
         if (in_array($this->role($request), ['operador', 'verificador'], true)) {
-            abort_unless($document->status === 'accepted' || $document->seller_portfolio, 403, 'El documento todavía no fue enviado a OC Verificación.');
+            $allowed = $this->role($request) === 'operador' ? 'codes' : 'verification';
+            abort_unless(DocumentWorkflow::stage($document) === $allowed, 403, 'El documento pertenece a otra etapa.');
+
             return;
         }
 
@@ -75,7 +79,7 @@ class EspacioTrabajoController extends Controller
         $filters = $request->validate([
             'q' => 'nullable|string|max:100',
             'status' => 'nullable|in:pending,queued,processing,review,accepted,failed',
-            'scope' => 'nullable|in:ocr,seller,verification',
+            'scope' => 'nullable|in:ocr,codes,seller,verification',
         ]);
 
         $role = $this->role($request);
@@ -84,48 +88,36 @@ class EspacioTrabajoController extends Controller
         $query = DocumentoOcr::query()->latest();
 
         if (filled($filters['q'] ?? null)) {
-            $query->where('original_name', 'like', '%' . $filters['q'] . '%');
+            $query->where('original_name', 'like', '%'.$filters['q'].'%');
         }
 
         if (filled($filters['status'] ?? null)) {
             $query->where('status', $filters['status']);
         }
 
-        if (in_array($scope, ['seller', 'verification'], true)) {
-            abort_unless(in_array($role, ['admin', 'control', 'operador', 'vendedor', 'verificador'], true), 403);
-
-            if ($role === 'vendedor') {
-                $codes = $this->codes($request);
-                if (empty($codes)) {
-                    $query->whereRaw('1 = 0');
-                } else {
-                    $query->where('seller_portfolio', true)
-                        ->whereIn('assigned_seller_code', $codes);
-                }
-            } else {
-                $query->where(fn ($q) => $q->where('seller_portfolio', true)->orWhere('status', 'accepted'));
-            }
-        } else {
-            abort_unless(in_array($role, ['admin', 'control'], true), 403);
+        $target = in_array($scope, ['seller', 'verification'], true) ? 'verification' : ($scope === 'codes' ? 'codes' : 'ocr');
+        $roles = match ($target) {
+            'ocr' => ['admin', 'control'],
+            'codes' => ['admin', 'control', 'operador'],
+            default => ['admin', 'control', 'verificador', 'vendedor'],
+        };
+        abort_unless(in_array($role, $roles, true), 403);
+        if ($role === 'vendedor') {
+            $query->visiblesParaVendedor($this->codes($request));
         }
+        $active = DocumentWorkflow::activeDocuments();
+        $documents = $query->get()->filter(fn ($doc) => ! isset($active[$doc->id]) && DocumentWorkflow::stage($doc) === $target)
+            ->map(fn ($doc) => $doc->setAttribute('has_active_orders', false)->setAttribute('workflow_stage', $target))->values();
+        $request->validate(['page' => 'sometimes|integer|min:1']);
+        $page = (int) $request->input('page', 1);
 
-        if (in_array($scope, ['seller', 'verification'], true)) {
-            $query->whereIn('status', ['accepted', 'review']);
-            $headers = DB::connection('ocr_capyc_vendedores')->table('sc5010')->where('r_e_c_d_e_l_', 0)
-                ->whereRaw("TRIM(COALESCE(d_e_l_e_t_, '')) <> ?", ['*'])->get();
-            [, $owners] = \App\Services\OrderDocumentRelations::associate(DocumentoOcr::all(), $headers);
-            $activeDocuments = array_flip(array_values($owners));
-            $documents = $query->get()->filter(fn ($document) => !isset($activeDocuments[$document->id]))
-                ->map(fn ($document) => $document->setAttribute('has_active_orders', false))->values();
-            $page = max(1, (int) $request->input('page', 1));
-            return new \Illuminate\Pagination\LengthAwarePaginator($documents->forPage($page, 20)->values(), $documents->count(), 20, $page, ['path' => $request->url()]);
-        }
-        return $query->paginate(20);
+        return new \Illuminate\Pagination\LengthAwarePaginator($documents->forPage($page, 20)->values(), $documents->count(), 20, $page, ['path' => $request->url()]);
     }
 
     public function showDocument(Request $request, DocumentoOcr $document)
     {
         $this->canView($request, $document);
+
         return $document;
     }
 
@@ -181,15 +173,16 @@ class EspacioTrabajoController extends Controller
                 '_found',
                 '_candidates',
             ] as $field) {
-                if ($draftChose)
+                if ($draftChose) {
                     continue;
+                }
                 unset($item[$field]);
                 if ($sameCode && array_key_exists($field, $original)) {
                     $item[$field] = $original[$field];
                 }
             }
 
-            if (!$sameCode && !$draftChose) {
+            if (! $sameCode && ! $draftChose) {
                 $item['_found'] = 'unverified';
             }
         }
@@ -234,6 +227,9 @@ class EspacioTrabajoController extends Controller
         }
 
         $extracted = $document->extracted;
+        if (DocumentWorkflow::stage($document) === 'codes') {
+            $extracted['_workflow_stage'] = 'codes';
+        }
         abort_unless(
             count($data['articulos']) === count($extracted['articulos'] ?? []),
             422,
@@ -244,8 +240,9 @@ class EspacioTrabajoController extends Controller
             $original = $extracted['articulos'][$index];
             if (($input['_found'] ?? '') === 'ok' && filled($input['b1_cod'] ?? null)) {
                 foreach (['b1_desc', 'b1_conv', 'b1_xesp', 'b1_cxxpl', 'b1_um', 'b1_segum', 'b1_xcenvli', 'b1_ts', 'b1_locpad', 'b1_xcodcli', 'b1_cod'] as $k) {
-                    if (isset($input[$k]))
+                    if (isset($input[$k])) {
                         $original[$k] = $input[$k];
+                    }
                 }
                 $original['_found'] = 'ok';
                 $original['_candidates'] = [];
@@ -271,13 +268,14 @@ class EspacioTrabajoController extends Controller
             $original['Codigo'] = trim((string) $input['Codigo']);
             $original['cant.'] = (string) $input['cant.'];
             if (array_key_exists('c6_prcven', $input)) {
-                $original['c6_prcven'] = $input['c6_prcven'];
-                $original['c6_prunit'] = $input['c6_prcven'];
+                abort_if((float) $input['c6_prcven'] !== (float) ($original['c6_prcven'] ?? 0), 422, 'Actualizá los precios desde OC procesadas.');
             }
             $extracted['articulos'][$index] = $original;
         }
 
-        if (array_key_exists('c5_tabela', $data)) $extracted['c5_tabela'] = $data['c5_tabela'];
+        if (array_key_exists('c5_tabela', $data)) {
+            abort_if(trim((string) $data['c5_tabela']) !== trim((string) ($extracted['c5_tabela'] ?? '')), 422, 'Seleccioná la tabla de precios desde OC procesadas.');
+        }
         $document->update(['extracted' => $extracted]);
 
         return $document->fresh();
@@ -287,86 +285,48 @@ class EspacioTrabajoController extends Controller
     // ACEPTAR
     // ============================================================
 
+    public function advance(Request $request, DocumentoOcr $document)
+    {
+        $this->canView($request, $document);
+        abort_unless(in_array($this->role($request), ['admin', 'control', 'operador'], true), 403);
+
+        return DB::connection('ocr_capyc_vendedores')->transaction(function () use ($request, $document) {
+            $document = DocumentoOcr::on('ocr_capyc_vendedores')->whereKey($document->id)->lockForUpdate()->firstOrFail();
+            abort_if(isset(DocumentWorkflow::activeDocuments()[$document->id]), 409, 'El documento ya tiene un pedido activo.');
+            abort_unless(in_array($document->status, ['review', 'accepted'], true), 409, 'El OCR debe finalizar antes de avanzar.');
+            $data = $document->extracted ?? [];
+            abort_if($missing = ArticleVerification::headerIssues($data), 422, implode('; ', $missing));
+            $this->verifyProducts($request, $document);
+            $document->refresh();
+            $data = $document->extracted;
+            $issues = DocumentWorkflow::issues($document);
+            if ($request->routeIs('documents.accept')) {
+                abort_if($issues, 422, 'Verificá todos los productos antes de continuar.');
+            }
+            $data['_workflow_stage'] = $issues ? 'codes' : 'verification';
+            $document->update(['extracted' => $data, 'status' => $issues ? 'review' : 'accepted',
+                'seller_portfolio' => ! $issues, 'assigned_seller_code' => $data['vendedor']]);
+
+            return $document->fresh()->setAttribute('workflow_stage', $data['_workflow_stage']);
+        });
+    }
+
     public function accept(Request $request, DocumentoOcr $document)
     {
-        $this->staff($request);
-        abort_unless($document->status === 'review', 409, 'Solo se aceptan documentos en revisión');
-
-        $data = $document->extracted ?? [];
-
-        abort_if($missing = ArticleVerification::headerIssues($data), 422, implode('; ', $missing));
-
-        abort_unless(
-            !empty($data['codigo'])
-            && filled($data['filial'] ?? null)
-            && ($data['filial'] ?? '') !== '0'
-            && !empty($data['vendedor'])
-            && ($data['vendedor'] ?? '') !== '0'
-            && !empty($data['articulos']),
-            422,
-            'Código, filial, vendedor o artículos faltantes'
-        );
-
-        $data['vendedor'] = str_pad(trim((string) $data['vendedor']), 6, '0', STR_PAD_LEFT);
-        $this->validatePackaging($data['articulos']);
-
-        $document->update([
-            'status' => 'accepted',
-            'extracted' => $data,
-            'seller_portfolio' => true,
-            'assigned_seller_code' => $data['vendedor'],
-        ]);
-
-        return $document->fresh();
+        return $this->advance($request, $document);
     }
 
     public function acceptBatch(Request $request)
     {
         $this->staff($request);
+        $ids = $request->validate(['document_ids' => 'required|array|min:1|max:50', 'document_ids.*' => 'required|integer|distinct'])['document_ids'];
 
-        $data = $request->validate([
-            'document_ids' => 'required|array|min:1|max:50',
-            'document_ids.*' => 'required|integer|distinct',
-        ]);
-
-        return DB::transaction(function () use ($data) {
-            $documents = DocumentoOcr::whereIn('id', $data['document_ids'])
-                ->orderBy('id')
-                ->lockForUpdate()
-                ->get();
-
-            abort_unless($documents->count() === count($data['document_ids']), 422, 'Falta un documento');
-
-            foreach ($documents as $document) {
-                abort_unless($document->status === 'review', 409, 'Solo se aceptan en revisión');
-
-                $value = $document->extracted ?? [];
-                abort_if($missing = ArticleVerification::headerIssues($value), 422, implode('; ', $missing));
-                abort_unless(
-                    filled($value['codigo'] ?? null)
-                    && filled($value['filial'] ?? null)
-                    && ($value['filial'] ?? '') !== '0'
-                    && filled($value['vendedor'] ?? null)
-                    && ($value['vendedor'] ?? '') !== '0'
-                    && !empty($value['articulos']),
-                    422,
-                    'Código, filial, vendedor o artículos faltantes'
-                );
+        return DB::connection('ocr_capyc_vendedores')->transaction(function () use ($request, $ids) {
+            foreach ($ids as $id) {
+                $this->accept($request, DocumentoOcr::findOrFail($id));
             }
 
-            foreach ($documents as $document) {
-                $value = $document->extracted;
-                $this->validatePackaging($value['articulos']);
-                $value['vendedor'] = str_pad(trim((string) $value['vendedor']), 6, '0', STR_PAD_LEFT);
-                $document->update([
-                    'status' => 'accepted',
-                    'extracted' => $value,
-                    'seller_portfolio' => true,
-                    'assigned_seller_code' => $value['vendedor'],
-                ]);
-            }
-
-            return ['accepted' => $documents->pluck('id')];
+            return response()->json(['message' => 'Documentos enviados', 'count' => count($ids)]);
         });
     }
 
@@ -399,8 +359,9 @@ class EspacioTrabajoController extends Controller
 
         foreach ($ids as $id) {
             $document = DocumentoOcr::find($id);
-            if (!$document) {
+            if (! $document) {
                 $results[] = ['id' => $id, 'status' => 'failed', 'message' => 'Documento no encontrado'];
+
                 continue;
             }
 
@@ -463,7 +424,7 @@ class EspacioTrabajoController extends Controller
 
         return response()->file($path, [
             'Content-Type' => 'application/pdf',
-            'Content-Disposition' => 'inline; filename="' . $document->original_name . '"',
+            'Content-Disposition' => 'inline; filename="'.$document->original_name.'"',
         ]);
     }
 
@@ -477,6 +438,9 @@ class EspacioTrabajoController extends Controller
         abort_unless(in_array($document->status, ['review', 'accepted'], true), 409);
 
         $data = $document->extracted ?? [];
+        if (DocumentWorkflow::stage($document) === 'codes') {
+            $data['_workflow_stage'] = 'codes';
+        }
         $data['articulos'] = $data['articulos'] ?? [];
 
         foreach ($data['articulos'] as &$item) {
@@ -495,11 +459,10 @@ class EspacioTrabajoController extends Controller
                 ->get();
             $products = Totvs::collection($products);
 
-
             // Preservar elección previa del operador si el candidato sigue existiendo
             $prevB1Cod = trim((string) ($item['b1_cod'] ?? ''));
             $prevIsCandidate = $prevB1Cod !== ''
-                && $products->contains(fn($p) => trim((string) $p->b1_cod) === $prevB1Cod);
+                && $products->contains(fn ($p) => trim((string) $p->b1_cod) === $prevB1Cod);
 
             if ($products->count() === 0) {
                 $blocked = DB::connection('totvs')->table('sb1010')
@@ -510,7 +473,7 @@ class EspacioTrabajoController extends Controller
                 $item['_candidates'] = [];
             } elseif ($products->count() === 1 || $prevIsCandidate) {
                 $chosen = $prevIsCandidate
-                    ? $products->firstWhere(fn($p) => trim((string) $p->b1_cod) === $prevB1Cod)
+                    ? $products->firstWhere(fn ($p) => trim((string) $p->b1_cod) === $prevB1Cod)
                     : $products->first();
 
                 $item['_found'] = 'ok';
@@ -520,8 +483,8 @@ class EspacioTrabajoController extends Controller
                 }
             } else {
                 $item['_found'] = 'ambiguous';
-                $item['_candidates'] = $products->map(fn($p) => array_map(
-                    fn($v) => trim((string) $v),
+                $item['_candidates'] = $products->map(fn ($p) => array_map(
+                    fn ($v) => trim((string) $v),
                     (array) $p
                 ))->all();
                 // Limpiar b1_* de la extracción previa para que no quede data "vieja"
@@ -533,6 +496,7 @@ class EspacioTrabajoController extends Controller
         unset($item);
 
         $document->update(['extracted' => $data]);
+
         return $document->fresh();
     }
     // ============================================================
@@ -542,7 +506,8 @@ class EspacioTrabajoController extends Controller
     public function createOrders(Request $request, DocumentoOcr $document)
     {
         $this->canView($request, $document);
-        abort_unless(in_array($this->role($request), ['admin', 'control', 'operador', 'vendedor', 'verificador'], true), 403);
+        abort_unless(in_array($this->role($request), ['admin', 'control', 'vendedor', 'verificador'], true), 403);
+
         return DB::connection('ocr_capyc_vendedores')->transaction(function () use ($request, $document) {
             $locked = DocumentoOcr::on('ocr_capyc_vendedores')->whereKey($document->id)->lockForUpdate()->firstOrFail();
             $db = DB::connection('ocr_capyc_vendedores');
@@ -556,6 +521,7 @@ class EspacioTrabajoController extends Controller
                     ->whereRaw("TRIM(COALESCE(d_e_l_e_t_, '')) <> ?", ['*'])->exists();
             }
             abort_if($existing, 409, 'Este documento ya tiene un pedido activo.');
+
             return $this->performCreateOrders($request, $locked);
         });
     }
@@ -563,18 +529,19 @@ class EspacioTrabajoController extends Controller
     private function performCreateOrders(Request $request, DocumentoOcr $document)
     {
         $this->canView($request, $document);
-        abort_unless(in_array($this->role($request), ['admin', 'control', 'operador', 'vendedor', 'verificador'], true), 403);
-        abort_unless($document->status === 'accepted', 409, 'El documento debe estar aceptado');
+        abort_unless(in_array($this->role($request), ['admin', 'control', 'vendedor', 'verificador'], true), 403);
+        abort_unless($document->status === 'accepted' && DocumentWorkflow::stage($document) === 'verification', 409, 'La OC debe tener todos los códigos validados.');
+        abort_if($missing = ArticleVerification::headerIssues($document->extracted ?? []), 422, implode('; ', $missing));
 
         $extracted = $document->extracted ?? [];
 
         abort_if(empty($extracted['articulos']), 422, 'El documento no tiene artículos');
         $this->validatePackaging($extracted['articulos']);
-        $ambiguos = array_filter($extracted['articulos'], fn($a) => ($a['_found'] ?? '') === 'ambiguous');
+        $ambiguos = array_filter($extracted['articulos'], fn ($a) => ($a['_found'] ?? '') === 'ambiguous');
         abort_if(
             count($ambiguos) > 0,
             422,
-            count($ambiguos) . ' artículo(s) tienen más de un producto con el mismo código interno. Elegí uno antes de crear el pedido.'
+            count($ambiguos).' artículo(s) tienen más de un producto con el mismo código interno. Elegí uno antes de crear el pedido.'
         );
         abort_if(empty($extracted['codigo']), 422, 'Falta código de cliente');
         abort_if(empty($extracted['filial']), 422, 'Falta filial. Completala antes de crear el pedido.');

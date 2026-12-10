@@ -111,10 +111,10 @@ abstract class WorkflowTestCase extends TestCase
         }
         (require base_path('database/migrations/2026_12_03_120000_create_order_item_packaging_table.php'))->up();
         $totvs = DB::connection('totvs');
-        $totvs->statement('CREATE TABLE sc5010 (c5_filial TEXT, c5_num TEXT, r_e_c_d_e_l_ INTEGER DEFAULT 0)');
+        $totvs->statement('CREATE TABLE sc5010 (c5_filial TEXT, c5_num TEXT, c5_cliente TEXT, c5_lojacli TEXT, c5_xoccli TEXT, d_e_l_e_t_ TEXT DEFAULT \'\', r_e_c_d_e_l_ INTEGER DEFAULT 0)');
         $totvs->statement('CREATE TABLE sb1010 (b1_cod TEXT, b1_xcodcli TEXT, b1_desc TEXT, b1_um TEXT, b1_segum TEXT, b1_conv NUMERIC, b1_xesp NUMERIC, b1_cxxpl NUMERIC, b1_ts TEXT, b1_locpad TEXT, b1_xcenvli TEXT, b1_msblql TEXT, d_e_l_e_t_ TEXT, r_e_c_d_e_l_ INTEGER DEFAULT 0)');
         $totvs->table('sb1010')->insert(['b1_cod' => '327F-Ñ', 'b1_desc' => 'Producto de prueba', 'b1_um' => 'KG', 'b1_segum' => 'CJ', 'b1_conv' => 0, 'b1_xesp' => 20, 'b1_cxxpl' => 48, 'b1_ts' => '507', 'b1_locpad' => '72']);
-        $totvs->statement('CREATE TABLE sa1010 (a1_cod TEXT, a1_loja TEXT, a1_nome TEXT, a1_tipo TEXT, a1_cond TEXT, a1_est TEXT, a1_pais TEXT)');
+        $totvs->statement('CREATE TABLE sa1010 (a1_cod TEXT, a1_loja TEXT, a1_nome TEXT, a1_tipo TEXT, a1_cond TEXT, a1_est TEXT, a1_pais TEXT, a1_tabela TEXT)');
         $totvs->table('sa1010')->insert(['a1_cod' => '003426', 'a1_loja' => '17', 'a1_nome' => 'Empresa de prueba', 'a1_tipo' => 'I', 'a1_cond' => 'C03', 'a1_est' => 'SF', 'a1_pais' => 'ARG']);
         $totvs->statement('CREATE TABLE da1010 (da1_codtab TEXT, da1_codpro TEXT, da1_prcven NUMERIC, da1_datvig TEXT, r_e_c_n_o_ INTEGER, r_e_c_d_e_l_ INTEGER DEFAULT 0)');
         $totvs->table('da1010')->insert(['da1_codtab' => 'AFB', 'da1_codpro' => '327F-Ñ', 'da1_prcven' => 3, 'da1_datvig' => now()->format('Ymd'), 'r_e_c_n_o_' => 1]);
