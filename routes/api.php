@@ -100,6 +100,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/da0_datate', [DA0DatateController::class, 'index']);
 
     // --- SC5/SC6 (para Ordenes.jsx) ---
+    Route::post('/orders/{filial}/{number}/archive-pdf', [SC5010Controller::class, 'archivePdf'])->middleware(RequireRole::class.':admin,control,vendedor');
     Route::get('/orders/{filial}/{number}/totvs', [SC5010Controller::class, 'totvsStatus'])->name('orders.totvs')->middleware(RequireRole::class.':admin,control,vendedor');
     Route::post('/create-order', [ProcessOrderController::class, 'createOrder'])->middleware(RequireRole::class.':admin,control,vendedor');
     Route::post('/split-order/{orderNumber}', [ProcessOrderController::class, 'splitOrder'])->middleware(RequireRole::class.':admin,control,vendedor');

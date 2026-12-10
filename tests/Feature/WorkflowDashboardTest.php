@@ -45,7 +45,7 @@ class WorkflowDashboardTest extends WorkflowTestCase
         DB::connection('totvs')->table('sc5010')->insert(['c5_filial' => '010104', 'c5_num' => '000012', 'c5_cliente' => '003426', 'c5_lojacli' => '17', 'c5_xoccli' => 'TEST-OC']);
         $response = $this->getJson('/api/workflow-dashboard')->assertOk()->assertJsonPath('total', 7);
         foreach (array_keys(WorkflowDashboard::STAGES) as $stage) {
-            $response->assertJsonPath('counts.'.$stage, $stage === 'unverified' ? 2 : 1);
+            $response->assertJsonPath('counts.'.$stage, $stage === 'unverified' ? 2 : ($stage === 'deleted' ? 0 : 1));
         }
         $rows = collect($response->json('data'))->keyBy('state');
         $this->assertStringContainsString('No se pudieron extraer cantidades', $rows['ocr_error']['reason']);

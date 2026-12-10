@@ -2,13 +2,13 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use App\Helpers\Totvs;
 use App\Services\OrderBoxSplit;
 use App\Services\OrderPackaging;
 use App\Services\ProductPackaging;
 use App\Services\WorkflowEvents;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class ProcessOrderController extends Controller
@@ -24,7 +24,7 @@ class ProcessOrderController extends Controller
             abort_unless($header, 404, 'Pedido no encontrado.');
             $items = $db->table('sc6010')->where('c6_filial', $filial)->where('c6_num', $orderNumber)
                 ->where('r_e_c_d_e_l_', 0)->orderBy('c6_item')->lockForUpdate()->get()
-                ->map(fn($item) => (array) $item)->all();
+                ->map(fn ($item) => (array) $item)->all();
             $items = OrderPackaging::enrich($items);
 
             return response()->json(['header' => $header, 'items' => $items]);
@@ -55,8 +55,8 @@ class ProcessOrderController extends Controller
             }
             $items = $db->table('sc6010')->where('c6_filial', $input['filial'])
                 ->where('c6_num', $orderNumber)->where('r_e_c_d_e_l_', 0)
-                ->orderBy('c6_item')->get()->map(fn($item) => (array) $item)->all();
-            if (!$items) {
+                ->orderBy('c6_item')->get()->map(fn ($item) => (array) $item)->all();
+            if (! $items) {
                 throw ValidationException::withMessages(['items' => 'El pedido no contiene artículos.']);
             }
             $items = OrderPackaging::enrich($items);
@@ -67,10 +67,10 @@ class ProcessOrderController extends Controller
             foreach ($parts as $part) {
                 $summary['additional_by_unit'][$part['unit']] = round(($summary['additional_by_unit'][$part['unit']] ?? 0) + $part['additional_units'], 8);
             }
-            if (!empty($input['preview'])) {
+            if (! empty($input['preview'])) {
                 return response()->json($summary);
             }
-            if (!hash_equals($version, $input['version'])) {
+            if (! hash_equals($version, $input['version'])) {
                 abort(409, 'El pedido cambió. Volvé a revisar la división.');
             }
             $newNumber = $this->generateOrderNumber($input['filial']);
@@ -142,7 +142,7 @@ class ProcessOrderController extends Controller
             $ocCliente = $this->generarOcCliente();
         }
 
-        if (!$filial) {
+        if (! $filial) {
             return response()->json(['error' => 'Filial is required'], 400);
         }
 
@@ -183,14 +183,17 @@ class ProcessOrderController extends Controller
                 ->where('a1_loja', $store)
                 ->first();
 
-            if (!$client) {
+            if (! $client) {
                 DB::connection('ocr_capyc_vendedores')->rollBack();
+
                 return response()->json(['error' => 'Client not found'], 404);
             }
 
             // Convertir WIN1252 → UTF-8 para campos de texto de TOTVS
             $client = Totvs::obj($client);
-            if (!filled($request->input('c5_tabela')) && filled($client->a1_tabela ?? null)) $c5_tabela = trim($client->a1_tabela);
+            if (! filled($request->input('c5_tabela')) && filled($client->a1_tabela ?? null)) {
+                $c5_tabela = trim($client->a1_tabela);
+            }
 
             $orderNumber = $this->generateOrderNumber($filial);
 
@@ -249,8 +252,8 @@ class ProcessOrderController extends Controller
                 $product = DB::connection('totvs')
                     ->table('sb1010')
                     ->where(function ($q) use ($lookupCode) {
-                        $q->whereRaw("TRIM(b1_cod) = ?", [$lookupCode])
-                            ->orWhereRaw("TRIM(b1_xcodcli) = ?", [$lookupCode]);
+                        $q->whereRaw('TRIM(b1_cod) = ?', [$lookupCode])
+                            ->orWhereRaw('TRIM(b1_xcodcli) = ?', [$lookupCode]);
                     })
                     ->where('r_e_c_d_e_l_', 0)
                     ->whereRaw("TRIM(COALESCE(d_e_l_e_t_, '')) <> ?", ['*'])
@@ -258,7 +261,7 @@ class ProcessOrderController extends Controller
                     ->orderByRaw('CASE WHEN TRIM(b1_cod) = ? THEN 0 ELSE 1 END', [$lookupCode])
                     ->first();
 
-                if (!$product) {
+                if (! $product) {
                     throw ValidationException::withMessages(['articulos' => "Producto {$productCode} inexistente, bloqueado o dado de baja."]);
                 }
 
@@ -278,7 +281,7 @@ class ProcessOrderController extends Controller
                 } else {
                     $unitPrice = (float) $prcFront;
                 }
-                if (!is_finite($unitPrice) || $unitPrice < 0) {
+                if (! is_finite($unitPrice) || $unitPrice < 0) {
                     throw ValidationException::withMessages(['price' => "Producto {$productCode}: precio inválido."]);
                 }
 
@@ -361,34 +364,35 @@ class ProcessOrderController extends Controller
             DB::connection('ocr_capyc_vendedores')->rollBack();
 
             return response()->json([
-                'error' => 'Failed to create order: ' . $e->getMessage(),
+                'error' => 'Failed to create order: '.$e->getMessage(),
             ], 500);
         }
     }
+
     private function generarOcCliente(): string
     {
         $last = DB::connection('ocr_capyc_vendedores')
             ->table('sc5010')
             ->whereNotNull('c5_xoccli')
             ->where('c5_xoccli', 'like', 'OCC-%')
-            ->orderByRaw("CAST(SUBSTRING(c5_xoccli, 5, 6) AS INTEGER) DESC")
+            ->orderByRaw('CAST(SUBSTRING(c5_xoccli, 5, 6) AS INTEGER) DESC')
             ->value('c5_xoccli');
 
-        if (!$last) {
+        if (! $last) {
             return 'OCC-000001';
         }
 
         preg_match('/OCC-(\d+)/', $last, $m);
         $next = isset($m[1]) ? ((int) $m[1] + 1) : 1;
 
-        return 'OCC-' . str_pad((string) $next, 6, '0', STR_PAD_LEFT);
+        return 'OCC-'.str_pad((string) $next, 6, '0', STR_PAD_LEFT);
     }
 
     private function generateOrderNumber($filial): string
     {
         $filial = trim((string) $filial);
 
-        $maximoPorFilial = fn(string $conexion) => DB::connection($conexion)
+        $maximoPorFilial = fn (string $conexion) => DB::connection($conexion)
             ->table('sc5010')
             ->where('c5_filial', $filial)
             ->where('r_e_c_d_e_l_', 0)
@@ -409,6 +413,7 @@ class ProcessOrderController extends Controller
 
         return str_pad((string) $siguiente, 6, '0', STR_PAD_LEFT);
     }
+
     public function updateOrder(Request $request, $orderNumber)
     {
 
@@ -457,7 +462,11 @@ class ProcessOrderController extends Controller
             ->where('c5_filial', $filial)
             ->first();
 
+        $archive = $request->input('estado_ocs') == 1
+            ? app(\App\Services\PdfArchive::class)->forOrder($filial, $orderNumber) : null;
+
         return response()->json([
+            'pdf_archive' => $archive,
             'message' => 'Order updated successfully',
             'data' => $sc5010,
         ], 200);
@@ -510,14 +519,15 @@ class ProcessOrderController extends Controller
                 $query = $db->table('sc6010')->where('c6_num', $orderNumber)->where('c6_item', $item)
                     ->where('c6_filial', $filial)->where('r_e_c_d_e_l_', 0);
                 $current = $query->lockForUpdate()->first();
-                if (!$current)
+                if (! $current) {
                     return 0;
+                }
                 if (array_intersect(['c6_qtdven', 'c6_prcven', 'c6_prunit'], array_keys($data))) {
                     $enriched = OrderPackaging::enrich([(array) $current])[0];
                     $quantity = $data['c6_qtdven'] ?? $current->c6_qtdven;
                     $packing = ProductPackaging::calculate($quantity, $enriched);
                     $price = $data['c6_prcven'] ?? $current->c6_prcven;
-                    if (!is_numeric($price) || !is_finite((float) $price) || $price < 0) {
+                    if (! is_numeric($price) || ! is_finite((float) $price) || $price < 0) {
                         throw ValidationException::withMessages(['price' => 'Precio inválido.']);
                     }
                     $data = array_replace($data, [
@@ -533,6 +543,7 @@ class ProcessOrderController extends Controller
 
                 $affected = $query->update($data);
                 WorkflowEvents::record(WorkflowEvents::orderKey($filial, $orderNumber), 'item_saved');
+
                 return $affected;
             });
 
@@ -544,7 +555,7 @@ class ProcessOrderController extends Controller
         } catch (ValidationException $e) {
             throw $e;
         } catch (\Exception $e) {
-            return response()->json(['error' => 'Failed to update order item: ' . $e->getMessage()], 500);
+            return response()->json(['error' => 'Failed to update order item: '.$e->getMessage()], 500);
         }
     }
 }

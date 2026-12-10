@@ -49,6 +49,7 @@ abstract class WorkflowTestCase extends TestCase
             $table->timestamps();
         });
         (require base_path('database/migrations/2026_10_31_095536_create_documentos_ocr_table.php'))->up();
+        (require base_path('database/migrations/2026_12_10_150000_create_document_pdf_archives.php'))->up();
         (require base_path('database/migrations/2026_10_31_095612_create_ejecuciones_ocr_table.php'))->up();
         (require base_path('database/migrations/2026_12_04_120000_create_document_workflow_tracking.php'))->up();
         (require base_path('database/migrations/2025_06_13_133404_create_personal_access_tokens_table.php'))->up();

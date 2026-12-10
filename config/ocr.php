@@ -13,10 +13,10 @@ return [
     ),
 
     // Ruta a la carpeta de PDFs (relativa a base_path de Laravel)
-    'pdfs_dir' => env('OCR_PDFS_DIR', 'pdfs'),
+    'pdfs_dir' => env('OCR_PDFS_DIR', '/media/ventas_publico/2-PDFS/'),
 
     // Ruta donde se mueven los PDFs una vez procesados
-    'pdfs_procesados_dir' => env('OCR_PDFS_PROCESADOS_DIR', 'pdfs_procesados'),
+    'pdfs_procesados_dir' => env('OCR_PDFS_PROCESADOS_DIR', '/media/ventas_publico/3-PDFS_PROCESADOS/'),
 
     // Timeout del proceso (segundos por PDF)
     'timeout' => (int) env('OCR_TIMEOUT', 120),

@@ -12,7 +12,7 @@ class WorkflowDashboard
     public const STAGES = [
         'unprocessed' => 'Sin procesar', 'ocr_error' => 'Error de OCR', 'code_issue' => 'Pendiente de validar códigos',
         'unverified' => 'Pendiente de verificar',
-        'csv_pending' => 'Pendiente de generar CSV', 'csv_generated' => 'CSV generado — Pendiente en TOTVS', 'incorporated' => 'Incorporados en TOTVS',
+        'csv_pending' => 'Pendiente de generar CSV', 'csv_generated' => 'CSV generado — Pendiente en TOTVS', 'incorporated' => 'Incorporados en TOTVS', 'deleted' => 'Bajas en TOTVS',
     ];
 
     public function rows(object $user): \Illuminate\Support\Collection
@@ -153,10 +153,11 @@ class WorkflowDashboard
             }
         }
         $row['order_number'] = implode(', ', array_column($row['orders'], 'number'));
-        $unconfirmed = array_filter($row['orders'], fn ($order) => ($order['totvs_status']['state'] ?? 'unknown') !== 'incorporated');
+        $unconfirmed = array_filter($row['orders'], fn ($order) => ! in_array($order['totvs_status']['state'] ?? 'unknown', ['incorporated', 'deleted'], true));
         $pending = count(array_filter($unconfirmed, fn ($order) => ! $order['generated']));
-        $row['state'] = ! $unconfirmed ? 'incorporated' : ($pending ? 'csv_pending' : 'csv_generated');
-        $row['reason'] = ! $unconfirmed ? 'Todos los pedidos activos están incorporados en TOTVS.' : ($pending ? $pending.' de '.count($row['orders']).' pedidos pendientes de exportación.' : count($unconfirmed).' de '.count($row['orders']).' pedidos pendientes en TOTVS.');
+        $hasDeleted = count(array_filter($row['orders'], fn ($order) => ($order['totvs_status']['state'] ?? '') === 'deleted')) > 0;
+        $row['state'] = ! $unconfirmed ? ($hasDeleted ? 'deleted' : 'incorporated') : ($pending ? 'csv_pending' : 'csv_generated');
+        $row['reason'] = ! $unconfirmed ? 'Todos los pedidos asociados existen en TOTVS, activos o dados de baja.' : ($pending ? $pending.' de '.count($row['orders']).' pedidos pendientes de exportación.' : count($unconfirmed).' de '.count($row['orders']).' pedidos pendientes en TOTVS.');
         $problems = array_unique(array_map(fn ($order) => in_array($order['totvs_status']['state'] ?? '', ['unknown'], true) ? $order['totvs_status']['label'].': '.$order['totvs_status']['reason'] : '', $unconfirmed));
         foreach ($problems as $problem) {
             if ($problem) {

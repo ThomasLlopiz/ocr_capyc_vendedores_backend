@@ -10,6 +10,11 @@ use Illuminate\Http\Request;
 
 class SC5010Controller extends Controller
 {
+    public function archivePdf(Request $request, string $filial, string $number)
+    {
+        return response()->json(app(\App\Services\PdfArchive::class)->forOrder($filial, $number));
+    }
+
     public function totvsStatus(Request $request, string $filial, string $number)
     {
         $order = Sc5010::where('c5_filial', $filial)->where('c5_num', $number)->where('r_e_c_d_e_l_', 0)
@@ -23,6 +28,8 @@ class SC5010Controller extends Controller
     {
         $order = Sc5010::where('c5_filial', $filial)->where('c5_num', $number)
             ->where('r_e_c_d_e_l_', 0)->whereRaw("TRIM(COALESCE(d_e_l_e_t_, '')) <> ?", ['*'])->firstOrFail();
+        $archives = app(\App\Services\PdfArchive::class)->statuses(collect([$order]));
+        $order->setAttribute('pdf_archive', $archives[\App\Services\OrderDocumentRelations::key($filial, $number)] ?? null);
         $order->setAttribute('document_id', \App\Services\OrderDocumentRelations::documentId($order));
         $statuses = app(\App\Services\TotvsOrderStatus::class)->check(collect([$order]));
         $order->setAttribute('totvs_status', $statuses[\App\Services\OrderDocumentRelations::key($filial, $number)]);
@@ -109,7 +116,9 @@ class SC5010Controller extends Controller
 
         $data = $query->paginate($limit);
         $statuses = app(\App\Services\TotvsOrderStatus::class)->check(collect($data->items()));
+        $archives = app(\App\Services\PdfArchive::class)->statuses(collect($data->items()));
         foreach ($data->items() as $order) {
+            $order->setAttribute('pdf_archive', $archives[\App\Services\OrderDocumentRelations::key($order->c5_filial, $order->c5_num)] ?? null);
             $order->setAttribute('totvs_status', $statuses[\App\Services\OrderDocumentRelations::key($order->c5_filial, $order->c5_num)]);
         }
 

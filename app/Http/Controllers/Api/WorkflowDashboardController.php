@@ -17,7 +17,7 @@ class WorkflowDashboardController extends Controller
         foreach ($rows as $row) {
             $counts[$row['state']]++;
         }
-        $rows = $rows->where('state', '!=', 'incorporated');
+        $rows = $rows->whereNotIn('state', ['incorporated', 'deleted']);
         $page = WorkflowListing::paginate($request->filled('state') ? $rows->where('state', $request->input('state')) : $rows, $request);
 
         return response()->json(array_merge($page->toArray(), ['counts' => $counts, 'stages' => WorkflowDashboard::STAGES]));

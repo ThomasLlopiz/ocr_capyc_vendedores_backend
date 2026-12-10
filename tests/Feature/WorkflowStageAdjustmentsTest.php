@@ -91,6 +91,6 @@ class WorkflowStageAdjustmentsTest extends WorkflowTestCase
         $db->table('sc5010')->insert($header);
         $service->check(collect([$headers->first()]), true);
         $this->assertSame('incorporated', $service->check($headers)['010104:000001']['state']);
-        $this->assertSame('csv_generated', $service->check($headers)['010104:000002']['state']);
+        $this->assertSame('pending', $service->check($headers)['010104:000002']['state']);
     }
 }
