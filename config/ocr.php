@@ -18,6 +18,9 @@ return [
     // Ruta donde se mueven los PDFs una vez procesados
     'pdfs_procesados_dir' => env('OCR_PDFS_PROCESADOS_DIR', '/media/ventas_publico/3-PDFS_PROCESADOS/'),
 
+    // Carpeta histórica: solo se reconoce y consulta, nunca se vuelve a mover su contenido.
+    'pdfs_historicos_dir' => env('OCR_PDFS_HISTORICOS_DIR', '/media/red_paola/pdfs_procesados'),
+
     // Timeout del proceso (segundos por PDF)
     'timeout' => (int) env('OCR_TIMEOUT', 120),
 

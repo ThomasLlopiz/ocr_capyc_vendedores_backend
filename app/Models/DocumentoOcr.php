@@ -71,18 +71,7 @@ class DocumentoOcr extends Model
     // Helpers
     public function pdfAbsolutePath(): string
     {
-        $path = str_starts_with($this->storage_path, '/') || preg_match('/^[a-zA-Z]:[\\\\\/]/', $this->storage_path)
-            ? $this->storage_path : base_path($this->storage_path);
-        if (is_file($path)) {
-            return $path;
-        }
-        // Recovery after an interruption between source removal and database commit.
-        $archive = \Illuminate\Support\Facades\DB::connection('ocr_capyc_vendedores')->table('document_pdf_archives')->where('document_id', $this->id)->first();
-        if ($archive?->target_path && is_file($archive->target_path) && hash_equals($this->sha256, (string) @hash_file('sha256', $archive->target_path))) {
-            return $archive->target_path;
-        }
-
-        return $path;
+        return app(\App\Services\PdfLocation::class)->resolve($this);
     }
 
     public function pdfExists(): bool

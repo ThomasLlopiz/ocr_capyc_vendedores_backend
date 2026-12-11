@@ -32,22 +32,31 @@ class PdfArchive
         if ($headers->isEmpty()) {
             return [];
         }
-        [, $owners] = OrderDocumentRelations::associate(DocumentoOcr::on('ocr_capyc_vendedores')->get(), $this->activeHeaders());
+        $documents = DocumentoOcr::on('ocr_capyc_vendedores')->get()->keyBy('id');
+        [, $owners] = OrderDocumentRelations::associate($documents, $this->activeHeaders());
         $records = $this->records()->whereIn('document_id', array_unique(array_values($owners)))->get()->keyBy('document_id');
         $result = [];
         foreach ($headers as $header) {
             $key = OrderDocumentRelations::key($header->c5_filial, $header->c5_num);
             $record = $records->get($owners[$key] ?? null);
-            $result[$key] = $record ? $this->summary($record) : null;
+            $document = $documents->get($owners[$key] ?? null);
+            $result[$key] = $document && app(PdfLocation::class)->archivedPath($document, $record)
+                ? $this->alreadyArchived($document->id, $record) : ($record ? $this->summary($record) : null);
         }
 
         return $result;
     }
 
+    private function alreadyArchived(int $documentId, ?object $record): array
+    {
+        return ['document_id' => $documentId, 'state' => 'archived', 'label' => 'PDF archivado', 'error' => null,
+            'can_retry' => false, 'attempts' => $record->attempts ?? 0];
+    }
+
     private function summary(object $record): array
     {
         $labels = ['archived' => 'PDF archivado', 'waiting_csv' => 'PDF pendiente: faltan CSV de pedidos asociados',
-            'pending' => 'Archivado de PDF pendiente', 'failed' => 'No se pudo archivar el PDF'];
+            'pending' => 'Archivado automático pendiente', 'failed' => 'Archivado pendiente: se reintentará automáticamente'];
 
         return ['document_id' => $record->document_id, 'state' => $record->status,
             'label' => $labels[$record->status] ?? 'Archivado pendiente', 'error' => $record->last_error,
@@ -65,12 +74,12 @@ class PdfArchive
             if (! $documentId) {
                 Log::warning('PDF archive: document not identified', ['filial' => $filial, 'number' => $number]);
 
-                return ['state' => 'unlinked', 'label' => 'No se pudo identificar el PDF original', 'can_retry' => true];
+                return ['state' => 'unlinked', 'label' => 'PDF sin vínculo identificado', 'can_retry' => false];
             }
 
             return Cache::lock('pdf-archive:'.$documentId, 600)->block(3, fn () => $this->archive($documentId));
         } catch (\Illuminate\Contracts\Cache\LockTimeoutException $e) {
-            return ['state' => 'pending', 'label' => 'Otro proceso está archivando el PDF. Reintentá.', 'can_retry' => true];
+            return ['state' => 'pending', 'label' => 'Archivado automático en curso.', 'can_retry' => true];
         } catch (\Throwable $e) {
             Log::error('PDF archive could not start', ['document_id' => $documentId, 'error' => $e->getMessage()]);
 
@@ -89,8 +98,15 @@ class PdfArchive
     {
         $document = DocumentoOcr::on('ocr_capyc_vendedores')->findOrFail($documentId);
         $record = $this->records()->where('document_id', $documentId)->first();
+        if (app(PdfLocation::class)->archivedPath($document, $record)) {
+            return $this->alreadyArchived($documentId, $record);
+        }
         if ($record?->status === 'archived' && $document->pdfExists()) {
             return $this->summary($record);
+        }
+        $saved = app(PdfLocation::class)->absolute($document->storage_path);
+        if (is_file($saved) && ! app(PdfLocation::class)->inInput($saved)) {
+            return ['document_id' => $documentId, 'state' => 'available', 'label' => 'PDF disponible', 'can_retry' => false];
         }
         $this->records()->insertOrIgnore(['document_id' => $documentId, 'source_path' => $document->storage_path,
             'status' => 'waiting_csv', 'attempts' => 0, 'created_at' => now(), 'updated_at' => now()]);
@@ -177,6 +193,37 @@ class PdfArchive
         }
 
         return $this->summary($this->records()->where('document_id', $documentId)->first());
+    }
+
+    public function retryPending(int $limit = 50): int
+    {
+        $documents = DocumentoOcr::on('ocr_capyc_vendedores')->get();
+        [$headers, $owners] = OrderDocumentRelations::associate($documents, $this->activeHeaders());
+        $records = $this->records()->get()->keyBy('document_id');
+        $documents = $documents->sortBy(fn ($doc) => $records->get($doc->id)?->updated_at ?? $doc->updated_at?->toDateTimeString());
+        $attempted = 0;
+        foreach ($documents as $document) {
+            if ($attempted >= $limit) {
+                break;
+            }
+            $record = $records->get($document->id);
+            if (app(PdfLocation::class)->archivedPath($document, $record)) {
+                continue;
+            }
+            $source = app(PdfLocation::class)->absolute($document->storage_path);
+            if (! $record && (! is_file($source) || ! app(PdfLocation::class)->inInput($source))) {
+                continue;
+            }
+            $orders = $headers->filter(fn ($header, $key) => ($owners[$key] ?? null) === $document->id);
+            if ($orders->isEmpty() || $orders->contains(fn ($header) => (int) ($header->estado_ocs ?? 0) !== 1)) {
+                continue;
+            }
+            $header = $orders->first();
+            $this->forOrder(trim($header->c5_filial), trim($header->c5_num));
+            $attempted++;
+        }
+
+        return $attempted;
     }
 
     private function absolute(string $path): string

@@ -24,6 +24,8 @@ class PdfArchiveTest extends WorkflowTestCase
         $this->root = storage_path('framework/testing/pdf-archive-'.Str::uuid());
         mkdir($this->root.'/input', 0775, true);
         mkdir($this->root.'/processed');
+        mkdir($this->root.'/historical');
+        config(['ocr.pdfs_historicos_dir' => $this->root.'/historical']);
         config(['ocr.pdfs_dir' => $this->root.'/input', 'ocr.pdfs_procesados_dir' => $this->root.'/processed']);
     }
 
@@ -105,7 +107,7 @@ class PdfArchiveTest extends WorkflowTestCase
         $this->assertSame('existing', file_get_contents($this->root.'/processed/sample.pdf'));
     }
 
-    public function test_removal_failure_keeps_original_pointer_logs_error_and_can_retry_without_regenerating_csv(): void
+    public function test_removal_failure_keeps_original_pointer_and_recognizes_verified_archive_without_another_move(): void
     {
         $doc = $this->pdf();
         $this->order($doc);
@@ -124,10 +126,10 @@ class PdfArchiveTest extends WorkflowTestCase
         $this->assertStringContainsString('Simulated', DB::table('document_pdf_archives')->value('last_error'));
         $this->get('/api/documents/'.$doc->id.'/pdf')->assertOk();
         $this->app->instance(PdfArchive::class, new PdfArchive);
-        $this->postJson('/api/orders/010104/000010/archive-pdf')->assertJsonPath('state', 'archived')->assertJsonPath('attempts', 2);
+        $this->postJson('/api/orders/010104/000010/archive-pdf')->assertJsonPath('state', 'archived')->assertJsonPath('attempts', 1);
     }
 
-    public function test_commit_failure_restores_original_and_retry_completes_the_same_intent(): void
+    public function test_commit_failure_restores_original_and_existing_archive_prevents_another_move(): void
     {
         $doc = $this->pdf();
         $this->order($doc, '000010', '010104', 1);
@@ -148,7 +150,8 @@ class PdfArchiveTest extends WorkflowTestCase
         $this->assertSame($source, $doc->fresh()->storage_path);
         $this->assertSame($doc->sha256, hash_file('sha256', $source));
         $this->postJson('/api/orders/010104/000010/archive-pdf')->assertJsonPath('state', 'archived');
-        $this->assertFileDoesNotExist($source);
+        $this->assertFileExists($source);
+        $this->assertSame($source, $doc->fresh()->storage_path);
     }
 
     public function test_missing_source_stays_failed_without_changing_path_or_ocr_error_and_recovers_when_restored(): void
@@ -180,7 +183,68 @@ class PdfArchiveTest extends WorkflowTestCase
         DB::table('document_pdf_archives')->where('document_id', $doc->id)->update(['status' => 'pending']);
         $this->get('/api/documents/'.$doc->id.'/pdf')->assertOk();
         $this->postJson('/api/orders/010104/000010/archive-pdf')->assertJsonPath('state', 'archived');
-        $this->assertFileExists($doc->fresh()->storage_path);
+        $this->assertFileExists($doc->fresh()->pdfAbsolutePath());
+    }
+
+    public function test_current_and_historical_archives_need_no_ledger_or_move_and_preserve_paths(): void
+    {
+        foreach (['processed', 'historical'] as $index => $folder) {
+            $doc = $this->pdf($folder.'.pdf', $folder);
+            $path = $this->root.'/'.$folder.'/'.$folder.'.pdf';
+            rename($doc->storage_path, $path);
+            $doc->update(['storage_path' => $path]);
+            $number = '00001'.($index + 3);
+            $this->order($doc, $number, '010104', 1);
+            if ($folder === 'historical') {
+                DB::table('document_pdf_archives')->insert(['document_id' => $doc->id, 'source_path' => $path, 'status' => 'failed', 'attempts' => 2, 'last_error' => 'Old failure']);
+            }
+            $this->getJson('/api/orders/010104/'.$number)->assertJsonPath('pdf_archive.state', 'archived')->assertJsonPath('pdf_archive.can_retry', false)->assertJsonPath('pdf_archive.error', null);
+            $this->postJson('/api/orders/010104/'.$number.'/archive-pdf')->assertJsonPath('state', 'archived');
+            $this->assertSame($path, $doc->fresh()->storage_path);
+            $this->get('/api/documents/'.$doc->id.'/pdf')->assertOk();
+        }
+        $this->assertSame(0, app(PdfArchive::class)->retryPending());
+        $this->assertSame(1, DB::table('document_pdf_archives')->count());
+    }
+
+    public function test_automatic_retry_after_copy_failure_preserves_csv_and_waits_for_split(): void
+    {
+        $doc = $this->pdf();
+        $this->order($doc, '000010', '010104', 1);
+        $this->order($doc, '000011', '010104', 0);
+        $this->assertSame(0, app(PdfArchive::class)->retryPending());
+        DB::table('sc5010')->where('c5_num', '000011')->update(['estado_ocs' => 1]);
+        $broken = new class extends PdfArchive
+        {
+            protected function copyExclusive(string $source, string $target): void
+            {
+                throw new \RuntimeException('Simulated copy failure');
+            }
+        };
+        $this->app->instance(PdfArchive::class, $broken);
+        $this->assertSame(1, $broken->retryPending());
+        $this->assertSame('failed', DB::table('document_pdf_archives')->value('status'));
+        $this->assertFileExists($doc->storage_path);
+        $data = $doc->extracted;
+        $this->app->instance(PdfArchive::class, new PdfArchive);
+        $this->artisan('pdfs:archive-pending')->assertExitCode(0);
+        $this->assertSame('archived', DB::table('document_pdf_archives')->value('status'));
+        $this->assertSame(2, (int) DB::table('document_pdf_archives')->value('attempts'));
+        $this->assertSame($data, $doc->fresh()->extracted);
+        $this->assertSame(2, DB::table('sc5010')->where('estado_ocs', 1)->count());
+        $this->assertFileDoesNotExist($doc->storage_path);
+        $this->get('/api/documents/'.$doc->id.'/pdf')->assertOk();
+    }
+
+    public function test_missing_pointer_finds_only_matching_archived_content(): void
+    {
+        $doc = $this->pdf();
+        $target = $this->root.'/historical/sample.pdf';
+        rename($doc->storage_path, $target);
+        $this->get('/api/documents/'.$doc->id.'/pdf')->assertOk();
+        $this->assertSame(realpath($target), realpath($doc->fresh()->pdfAbsolutePath()));
+        file_put_contents($target, 'Different document');
+        $this->assertFalse($doc->fresh()->pdfExists());
     }
 
     public function test_archived_directory_cannot_be_input_and_readers_cannot_trigger_archival(): void

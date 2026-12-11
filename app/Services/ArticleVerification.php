@@ -34,9 +34,16 @@ class ArticleVerification
         if ($ocrAdvance) {
             unset($fields['oc_cliente']);
         }
+        $limits = ['empresa' => 255, 'codigo' => 30, 'tienda' => 9, 'vendedor' => 6, 'oc_cliente' => 90];
         foreach ($fields as $field => $label) {
-            if (! filled($data[$field] ?? null) || preg_match('/^0+$/', (string) $data[$field])) {
+            $raw = $data[$field] ?? null;
+            $value = (is_string($raw) || is_int($raw) || is_float($raw)) ? trim((string) $raw) : '';
+            if ($value === '' || preg_match('/^0+$/', $value)) {
                 $issues[] = 'Falta '.$label;
+            } elseif ($field === 'filial' && ! in_array($value, ['010103', '010104'], true)) {
+                $issues[] = 'Filial inválida: seleccioná 010103 Envases o 010104 Flexo';
+            } elseif (isset($limits[$field]) && mb_strlen($value) > $limits[$field]) {
+                $issues[] = 'El campo '.$label.' excede '.$limits[$field].' caracteres';
             }
         }
         if (! $ocrAdvance && empty($data['articulos'])) {

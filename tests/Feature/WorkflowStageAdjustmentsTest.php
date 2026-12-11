@@ -35,6 +35,28 @@ class WorkflowStageAdjustmentsTest extends WorkflowTestCase
         }
     }
 
+    public function test_ocr_header_rejects_whitespace_zero_values_and_unknown_branches_before_any_change(): void
+    {
+        $this->asRole('control');
+        foreach ([['empresa', '   '], ['codigo', ' 000000 '], ['tienda', '  '], ['vendedor', '000000'], ['vendedor', true], ['filial', '010105'], ['filial', '0']] as [$field, $value]) {
+            $doc = $this->document([['Codigo' => 'UNKNOWN', 'cant.' => 1]]);
+            $doc->update(['extracted' => array_replace($doc->extracted, ['_workflow_stage' => 'ocr', $field => $value])]);
+            $before = $doc->fresh()->getAttributes();
+            $this->postJson('/api/documents/'.$doc->id.'/advance')->assertUnprocessable();
+            $this->assertSame($before, $doc->fresh()->getAttributes());
+        }
+    }
+
+    public function test_both_permitted_branches_allow_unresolved_codes_to_advance_without_customer_purchase_order(): void
+    {
+        $this->asRole('control');
+        foreach (['010103', '010104'] as $branch) {
+            $doc = $this->document([['Codigo' => 'UNKNOWN', 'cant.' => 1]]);
+            $doc->update(['extracted' => array_replace($doc->extracted, ['_workflow_stage' => 'ocr', 'filial' => $branch, 'oc_cliente' => ''])]);
+            $this->postJson('/api/documents/'.$doc->id.'/advance')->assertOk()->assertJsonPath('workflow_stage', 'codes');
+        }
+    }
+
     public function test_empty_articles_do_not_skip_code_validation_and_ocr_header_can_be_saved(): void
     {
         $this->asRole('control');
