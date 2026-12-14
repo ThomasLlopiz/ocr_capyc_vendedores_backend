@@ -127,6 +127,40 @@ class EnteredOrdersReportTest extends WorkflowTestCase
         }
     }
 
+    public function test_comex_filters_store_21_without_forcing_branch_and_preserves_envases_in_excel(): void
+    {
+        $this->order('000001', '010106', '20261214', ['c5_lojacli' => '21 ']);
+        $this->item('000001', '010106', 'UN', '100');
+        $this->item('000001', '010106', 'KG', '12.375');
+        $this->item('000001', '010106', 'CJ', '900');
+        $this->item('000001', '010106', 'UN', '900', '20270102', ['r_e_c_d_e_l_' => 1]);
+        $this->order('000002', '010106', '20261214', ['c5_lojacli' => '20']);
+        $this->item('000002', '010106', 'UN', '800');
+        $this->order('000003', '010106', '20261214', ['c5_lojacli' => '21', 'd_e_l_e_t_' => '*']);
+        $this->order('000001', '010103', '20261214', ['c5_lojacli' => '21']);
+        $this->item('000001', '010103', 'UN', '50');
+        $this->getJson('/api/reports/entered-orders')->assertOk()->assertJsonPath('total', 2)
+            ->assertJsonPath('totals.envases', '150.0')->assertJsonPath('totals.flexo', '0');
+        $this->getJson('/api/reports/entered-orders?modalidad=comex&desde=2026-12-14&hasta=2026-12-14')->assertOk()
+            ->assertJsonPath('total', 2)->assertJsonPath('data.0.modality', 'ENVASES')->assertJsonPath('data.0.quantity', '50.0');
+        $this->getJson('/api/reports/entered-orders?modalidad=envases')->assertJsonPath('total', 2)->assertJsonPath('totals.envases', '150.0');
+        $response = $this->get('/api/reports/entered-orders/export?modalidad=envases&c5_lojacli=21')->assertOk();
+        $path = $response->baseResponse->getFile()->getPathname();
+        try {
+            $zip = new ZipArchive;
+            $zip->open($path);
+            $xml = simplexml_load_string($zip->getFromName('xl/worksheets/sheet1.xml'));
+            $xml->registerXPathNamespace('s', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main');
+            $this->assertCount(3, $xml->xpath('//s:row'));
+            $this->assertSame('ENVASES', (string) $xml->xpath('//s:c[@r="B2"]')[0]->is->t);
+            $this->assertSame('100.0', (string) $xml->xpath('//s:c[@r="H3"]')[0]->v);
+            $this->getJson('/api/reports/entered-orders?modalidad=envases&c5_lojacli=21')->assertJsonPath('total', 2)->assertJsonPath('totals.envases', '150.0');
+            $zip->close();
+        } finally {
+            @unlink($path);
+        }
+    }
+
     public function test_decimal_totals_do_not_round_small_quantities(): void
     {
         $this->order('000001', '010104');

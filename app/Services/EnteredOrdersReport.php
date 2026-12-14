@@ -34,9 +34,16 @@ class EnteredOrdersReport
         $db = DB::connection('totvs');
         // One header per branch/order, even if an old import repeated a header.
         $ids = $this->active($db->table('sc5010 as h'), 'h')->selectRaw('MAX(h.r_e_c_n_o_)')->groupByRaw('TRIM(h.c5_filial), TRIM(h.c5_num)');
-        $headers = $this->active($db->table('sc5010 as h'), 'h')->whereIn('h.r_e_c_n_o_', $ids)->whereIn(DB::raw('TRIM(h.c5_filial)'), ['010103', '010104']);
-        if (! empty($filters['modalidad']) && $filters['modalidad'] !== 'todas') {
-            $headers->whereRaw('TRIM(h.c5_filial) = ?', [$filters['modalidad'] === 'envases' ? '010103' : '010104']);
+        $headers = $this->active($db->table('sc5010 as h'), 'h')->whereIn('h.r_e_c_n_o_', $ids)
+            ->where(fn ($q) => $q->whereIn(DB::raw('TRIM(h.c5_filial)'), ['010103', '010104'])->orWhereRaw('TRIM(h.c5_lojacli) = ?', ['21']));
+        $modality = $filters['modalidad'] ?? 'todas';
+        if ($modality === 'comex' || ($filters['c5_lojacli'] ?? '') === '21') {
+            $headers->whereRaw('TRIM(h.c5_lojacli) = ?', ['21']);
+        }
+        if ($modality === 'envases') {
+            $headers->where(fn ($q) => $q->whereRaw('TRIM(h.c5_filial) = ?', ['010103'])->orWhereRaw('TRIM(h.c5_lojacli) = ?', ['21']));
+        } elseif ($modality === 'flexo') {
+            $headers->whereRaw('TRIM(h.c5_filial) = ?', ['010104'])->whereRaw("TRIM(COALESCE(h.c5_lojacli, '')) <> ?", ['21']);
         }
         foreach (['desde' => '>=', 'hasta' => '<='] as $field => $operator) {
             if (! empty($filters[$field])) {
@@ -48,11 +55,13 @@ class EnteredOrdersReport
             $headers->where(fn ($q) => $q->whereRaw("UPPER(COALESCE(h.c5_xnomcli, '')) LIKE ? ESCAPE '!'", [$like])->orWhereRaw("TRIM(h.c5_cliente) LIKE ? ESCAPE '!'", [$like]));
         }
         $items = $this->active($db->table('sc6010 as i'), 'i');
-        $valid = "((TRIM(i.c6_filial) = '010103' AND UPPER(TRIM(i.c6_um)) = 'UN') OR (TRIM(i.c6_filial) = '010104' AND UPPER(TRIM(i.c6_um)) = 'KG'))";
-        $amounts = (clone $items)->selectRaw("TRIM(i.c6_filial) as filial, TRIM(i.c6_num) as number, CAST(SUM(CASE WHEN {$valid} THEN COALESCE(i.c6_qtdven, 0) ELSE 0 END) AS TEXT) as quantity, SUM(CASE WHEN {$valid} THEN 0 ELSE 1 END) as invalid_items")
+        $envases = "(TRIM(i.c6_filial) = '010103' OR TRIM(COALESCE(item_order.c5_lojacli, '')) = '21')";
+        $valid = "(({$envases} AND UPPER(TRIM(i.c6_um)) = 'UN') OR (NOT {$envases} AND TRIM(i.c6_filial) = '010104' AND UPPER(TRIM(i.c6_um)) = 'KG'))";
+        $amounts = (clone $items)->joinSub((clone $headers)->select('h.c5_filial', 'h.c5_num', 'h.c5_lojacli'), 'item_order', fn ($join) => $join->on(DB::raw('TRIM(i.c6_filial)'), '=', DB::raw('TRIM(item_order.c5_filial)'))->on(DB::raw('TRIM(i.c6_num)'), '=', DB::raw('TRIM(item_order.c5_num)')))
+            ->selectRaw("TRIM(i.c6_filial) as filial, TRIM(i.c6_num) as number, CAST(SUM(CASE WHEN {$valid} THEN COALESCE(i.c6_qtdven, 0) ELSE 0 END) AS TEXT) as quantity, SUM(CASE WHEN {$valid} THEN 0 ELSE 1 END) as invalid_items")
             ->groupByRaw('TRIM(i.c6_filial), TRIM(i.c6_num)');
         $rows = (clone $headers)->leftJoinSub($amounts, 'a', fn ($join) => $join->on('a.filial', '=', DB::raw('TRIM(h.c5_filial)'))->on('a.number', '=', DB::raw('TRIM(h.c5_num)')))
-            ->select('h.c5_filial', 'h.c5_num', 'h.c5_vend1', 'h.c5_emissao', 'h.c5_cliente', 'h.c5_xnomcli', 'h.c5_xoccli', 'a.quantity', 'a.invalid_items')
+            ->select('h.c5_filial', 'h.c5_num', 'h.c5_lojacli', 'h.c5_vend1', 'h.c5_emissao', 'h.c5_cliente', 'h.c5_xnomcli', 'h.c5_xoccli', 'a.quantity', 'a.invalid_items')
             ->orderByDesc('h.c5_emissao')->orderBy('h.c5_filial')->orderBy('h.c5_num')->get()->map(fn ($row) => Totvs::obj($row));
         // Group distinct saved dates; validate calendar dates before choosing the latest.
         $dates = (clone $items)->joinSub((clone $headers)->select('h.c5_filial', 'h.c5_num'), 'orders', fn ($join) => $join->on(DB::raw('TRIM(i.c6_filial)'), '=', DB::raw('TRIM(orders.c5_filial)'))->on(DB::raw('TRIM(i.c6_num)'), '=', DB::raw('TRIM(orders.c5_num)')))
@@ -80,7 +89,7 @@ class EnteredOrdersReport
             }
             $seller = trim($row->c5_vend1 ?? '');
 
-            return ['filial' => $branch, 'number' => $number, 'modality' => $branch === '010103' ? 'ENVASES' : 'FLEXO',
+            return ['filial' => $branch, 'number' => $number, 'modality' => $branch === '010103' || trim($row->c5_lojacli ?? '') === '21' ? 'ENVASES' : 'FLEXO',
                 'seller' => $sellers[$seller] ?? $seller, 'seller_code' => $seller, 'entered_at' => $entered, 'client_code' => trim($row->c5_cliente ?? ''),
                 'client' => trim($row->c5_xnomcli ?? ''), 'customer_order' => trim($row->c5_xoccli ?? ''),
                 'estimated_delivery' => $validDates->last(), 'requested_delivery' => null, 'days_difference' => null,
@@ -116,7 +125,7 @@ class EnteredOrdersReport
         // Sum decimal strings without rounding or binary floating point accumulation.
         $totals = ['envases' => '0', 'flexo' => '0'];
         foreach ($rows as $row) {
-            $key = $row['filial'] === '010103' ? 'envases' : 'flexo';
+            $key = $row['modality'] === 'ENVASES' ? 'envases' : 'flexo';
             $totals[$key] = self::add($totals[$key], $row['quantity']);
         }
 

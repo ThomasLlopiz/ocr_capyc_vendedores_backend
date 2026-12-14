@@ -14,7 +14,8 @@ class EnteredOrdersReportController extends Controller
         return $request->validate([
             'desde' => ['nullable', 'date_format:Y-m-d'],
             'hasta' => ['nullable', 'date_format:Y-m-d', ...($request->filled('desde') ? ['after_or_equal:desde'] : [])],
-            'modalidad' => ['nullable', 'in:todas,envases,flexo'],
+            'modalidad' => ['nullable', 'in:todas,envases,flexo,comex'],
+            'c5_lojacli' => ['nullable', 'in:21'],
             'cliente' => ['nullable', 'string', 'max:100'],
             'vendedor' => ['nullable', 'string', 'max:100'],
             'page' => ['sometimes', 'integer', 'min:1'],

@@ -32,3 +32,7 @@ Se prueba expresamente que pedidos y cantidades presentes únicamente en la base
 Se reutiliza `App\Helpers\Totvs` para convertir los textos WIN1252 a UTF-8 antes de construir el JSON y el Excel, conservando textos ya válidos. Los parámetros de búsqueda de cliente se adaptan a la codificación de la conexión. El filtro `vendedor` acepta nombre o código (c5_vend1), se aplica en el backend sobre todos los resultados antes de paginar y afecta a los totales y a la exportación. No depende de los códigos asignados al usuario.
 
 El aviso general cuenta pedidos con cualquier observación, incluidas fechas diferentes o inválidas. Solo las observaciones de UM incorrecta excluyen cantidades. Las columnas Fecha entrega OC, DIAS DIF y Fecha Paso técnica fueron retiradas de la vista y del Excel.
+
+## COMEX
+
+COMEX es un filtro comercial por `SC5010.c5_lojacli = '21'`, sin forzar una filial. El frontend envía `modalidad=envases&c5_lojacli=21` tanto al consultar como al exportar; el backend también admite `modalidad=comex` por compatibilidad. Estos pedidos conservan naturaleza ENVASES y suman únicamente UN en los totales de Envases. No se generan totales COMEX separados ni se convierten sus unidades a KG. El filtro incluye la tienda 21 también en filial 010106 y otras filiales, excluyendo otras tiendas. Se mantienen los cruces de artículos por filial y número y la exclusión de bajas.
