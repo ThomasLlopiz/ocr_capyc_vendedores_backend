@@ -99,6 +99,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/buscar-precio', [PrecioController::class, 'buscarPrecio'])->middleware(RequireRole::class.':admin,control,vendedor');
     Route::get('/da0_datate', [DA0DatateController::class, 'index']);
 
+    Route::get('/reports/entered-orders', [\App\Http\Controllers\Api\EnteredOrdersReportController::class, 'index'])->middleware(RequireRole::class.':admin,control,vendedor');
+    Route::get('/reports/entered-orders/export', [\App\Http\Controllers\Api\EnteredOrdersReportController::class, 'export'])->middleware(RequireRole::class.':admin,control,vendedor');
+
     // --- SC5/SC6 (para Ordenes.jsx) ---
     Route::post('/orders/{filial}/{number}/archive-pdf', [SC5010Controller::class, 'archivePdf'])->middleware(RequireRole::class.':admin,control,vendedor');
     Route::get('/orders/{filial}/{number}/totvs', [SC5010Controller::class, 'totvsStatus'])->name('orders.totvs')->middleware(RequireRole::class.':admin,control,vendedor');
