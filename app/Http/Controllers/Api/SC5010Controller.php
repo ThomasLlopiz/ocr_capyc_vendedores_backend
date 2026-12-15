@@ -42,11 +42,8 @@ class SC5010Controller extends Controller
         $query = Sc5010::query();
 
         if ($request->filled('cliente_num')) {
-            $cliente = $request->input('cliente_num');
-            $query->where(function ($q) use ($cliente) {
-                $q->where('c5_cliente', $cliente)
-                    ->orWhere('c5_codcli', $cliente);
-            });
+            $cliente = trim((string) $request->input('cliente_num'));
+            $query->whereRaw('TRIM(c5_cliente) = ?', [$cliente]);
         }
 
         if ($request->filled('c5_num')) {
