@@ -413,7 +413,15 @@ class EspacioTrabajoController extends Controller
         $this->canView($request, $document);
 
         $path = $document->pdfAbsolutePath();
-        abort_unless(is_file($path), 404, 'PDF no encontrado');
+        if (! is_file($path) || ! is_readable($path)) {
+            $input = app(\App\Services\PdfLocation::class)->absolute(config('ocr.pdfs_dir'));
+            \Illuminate\Support\Facades\Log::warning('Document PDF unavailable', [
+                'document_id' => $document->id, 'original_name' => $document->original_name,
+                'storage_path' => $document->storage_path, 'resolved_path' => $path,
+                'input_directory' => $input, 'input_exists' => is_dir($input), 'input_readable' => is_readable($input),
+            ]);
+            abort(404, 'No se encontró una copia disponible del PDF '.$document->original_name.'. Revisá la carpeta de entrada configurada y los permisos del servidor.');
+        }
 
         return response()->file($path, [
             'Content-Type' => 'application/pdf',

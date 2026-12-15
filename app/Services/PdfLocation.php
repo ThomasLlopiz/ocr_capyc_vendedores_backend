@@ -74,11 +74,46 @@ class PdfLocation
         return null;
     }
 
+    public function inputPath(DocumentoOcr $document): ?string
+    {
+        $directory = $this->absolute(config('ocr.pdfs_dir'));
+        // Old storage paths can refer to another mount/server. Use only safe basenames
+        // and verify the original hash so a same-named customer PDF cannot be substituted.
+        foreach (array_unique([$document->original_name, $document->storage_path]) as $name) {
+            $candidate = $directory.DIRECTORY_SEPARATOR.basename(str_replace('\\', '/', $name));
+            if (is_file($candidate) && $this->inside($candidate, $directory)
+                && hash_equals($document->sha256, (string) @hash_file('sha256', $candidate))) {
+                return $candidate;
+            }
+        }
+
+        // A PDF may have been renamed on the shared folder (including .PDF casing).
+        // Match its content, never a partial OC number or an unchecked similar name.
+        if (is_dir($directory) && is_readable($directory)) {
+            $entries = @scandir($directory) ?: [];
+            $names = array_map(fn ($name) => mb_strtolower(pathinfo(basename(str_replace('\\', '/', $name)), PATHINFO_FILENAME)), [$document->original_name, $document->storage_path]);
+            usort($entries, fn ($a, $b) => (int) in_array(mb_strtolower(pathinfo($b, PATHINFO_FILENAME)), $names, true) <=> (int) in_array(mb_strtolower(pathinfo($a, PATHINFO_FILENAME)), $names, true));
+            foreach ($entries as $name) {
+                $candidate = $directory.DIRECTORY_SEPARATOR.$name;
+                if (strtolower(pathinfo($name, PATHINFO_EXTENSION)) === 'pdf' && is_file($candidate)
+                    && $this->inside($candidate, $directory)
+                    && hash_equals($document->sha256, (string) @hash_file('sha256', $candidate))) {
+                    return $candidate;
+                }
+            }
+        }
+
+        return null;
+    }
+
     public function resolve(DocumentoOcr $document): string
     {
         $saved = $this->absolute($document->storage_path);
         if (is_file($saved)) {
             return $saved;
+        }
+        if ($path = $this->inputPath($document)) {
+            return $path;
         }
         $record = \Illuminate\Support\Facades\DB::connection('ocr_capyc_vendedores')->table('document_pdf_archives')->where('document_id', $document->id)->first();
         if ($path = $this->archivedPath($document, $record)) {

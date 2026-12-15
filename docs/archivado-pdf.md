@@ -44,3 +44,7 @@ Los PDF existentes en procesados o en la carpeta histórica se consideran archiv
 ```
 
 Esta corrección no requiere migraciones adicionales ni modifica estados de pedidos. Los archivos ya archivados no se mueven ni se actualizan sus datos históricos.
+
+El visor de documentos también busca el PDF en `OCR_PDFS_DIR` cuando la ruta guardada ya no existe, tanto en Validar códigos como en Verificar PV. Prueba el nombre original y el nombre del archivo de la ruta anterior, y verifica el SHA-256 antes de abrirlo. Esta recuperación no mueve el archivo, no modifica storage_path ni requiere que se haya archivado o generado el CSV; conserva los permisos por etapa.
+
+Si el visor responde 404, el log `Document PDF unavailable` identifica documento, ruta guardada y carpeta de entrada efectiva con su disponibilidad. La recuperación desde entrada también admite cambios de nombre/extensión, exclusivamente mediante coincidencia del SHA-256. Verificar `OCR_PDFS_DIR=/media/ventas_publico/2-PDFS/`, el montaje y la lectura por el usuario PHP. Tras actualizar el .env, regenerar la configuración con `php artisan config:clear` y `php artisan config:cache` en el servidor de la API.

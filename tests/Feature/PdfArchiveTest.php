@@ -247,6 +247,58 @@ class PdfArchiveTest extends WorkflowTestCase
         $this->assertFalse($doc->fresh()->pdfExists());
     }
 
+    public function test_code_validation_and_verification_can_view_pdf_in_input_with_an_outdated_saved_path(): void
+    {
+        $doc = $this->pdf();
+        $source = $doc->storage_path;
+        $data = $doc->extracted;
+        $data['_workflow_stage'] = 'codes';
+        $doc->update(['storage_path' => '/previous-server/pdfs/sample.pdf', 'extracted' => $data]);
+        $this->asRole('operador');
+        $this->get('/api/documents/'.$doc->id.'/pdf')->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->assertSame(realpath($source), realpath($doc->fresh()->pdfAbsolutePath()));
+        $data['_workflow_stage'] = 'verification';
+        $doc->update(['extracted' => $data]);
+        $this->get('/api/documents/'.$doc->id.'/pdf')->assertForbidden();
+        $this->asRole('verificador');
+        $this->get('/api/documents/'.$doc->id.'/pdf')->assertOk();
+        $this->assertSame('/previous-server/pdfs/sample.pdf', $doc->fresh()->storage_path);
+        $this->assertSame(0, DB::table('document_pdf_archives')->count());
+        $this->assertFileExists($source);
+    }
+
+    public function test_input_fallback_rejects_another_pdf_with_the_same_name(): void
+    {
+        $doc = $this->pdf();
+        $doc->update(['storage_path' => '/old-server/sample.pdf']);
+        file_put_contents($this->root.'/input/sample.pdf', '%PDF-1.4 different customer');
+        $this->get('/api/documents/'.$doc->id.'/pdf')->assertNotFound();
+        $this->assertFalse($doc->fresh()->pdfExists());
+    }
+
+    public function test_input_pdf_is_found_after_renaming_or_extension_and_case_changes(): void
+    {
+        $doc = $this->pdf();
+        $renamed = $this->root.'/input/OrdendeCompra_190455.PDF';
+        rename($doc->storage_path, $renamed);
+        $doc->update(['original_name' => 'ordendecompra_190455', 'storage_path' => '/old-server/ordendecompra_190455.pdf']);
+        $this->get('/api/documents/'.$doc->id.'/pdf')->assertOk();
+        $this->assertSame(realpath($renamed), realpath($doc->fresh()->pdfAbsolutePath()));
+        rename($renamed, $this->root.'/input/renamed-by-user.pdf');
+        $this->get('/api/documents/'.$doc->id.'/pdf')->assertOk();
+        $this->assertSame('/old-server/ordendecompra_190455.pdf', $doc->fresh()->storage_path);
+    }
+
+    public function test_missing_input_directory_reports_the_pdf_name_and_logs_server_diagnostics(): void
+    {
+        $doc = $this->pdf();
+        $doc->update(['storage_path' => '/missing/sample.pdf']);
+        config(['ocr.pdfs_dir' => $this->root.'/missing-input']);
+        \Illuminate\Support\Facades\Log::spy();
+        $this->getJson('/api/documents/'.$doc->id.'/pdf')->assertNotFound()->assertJsonPath('message', 'No se encontró una copia disponible del PDF sample.pdf. Revisá la carpeta de entrada configurada y los permisos del servidor.');
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('warning')->with('Document PDF unavailable', \Mockery::on(fn ($data) => $data['document_id'] === $doc->id && $data['input_exists'] === false))->once();
+    }
+
     public function test_archived_directory_cannot_be_input_and_readers_cannot_trigger_archival(): void
     {
         $doc = $this->pdf();
