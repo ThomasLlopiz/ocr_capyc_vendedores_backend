@@ -43,7 +43,8 @@ class SC5010Controller extends Controller
 
         if ($request->filled('cliente_num')) {
             $cliente = trim((string) $request->input('cliente_num'));
-            $query->whereRaw('TRIM(c5_cliente) = ?', [$cliente]);
+            $pattern = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $cliente).'%';
+            $query->whereRaw("TRIM(c5_cliente) LIKE ? ESCAPE '!'", [$pattern]);
         }
 
         if ($request->filled('c5_num')) {

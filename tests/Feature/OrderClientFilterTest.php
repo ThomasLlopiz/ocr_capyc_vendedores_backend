@@ -23,8 +23,9 @@ class OrderClientFilterTest extends WorkflowTestCase
         }
         $this->getJson('/api/sc5010?cliente_num=003426&limit=1')->assertOk()->assertJsonPath('total', 2)->assertJsonCount(1, 'data')->assertJsonPath('last_page', 2);
         $this->getJson('/api/sc5010?cliente_num=%20003426%20')->assertOk()->assertJsonPath('total', 2);
-        $this->getJson('/api/sc5010?cliente_num=00')->assertOk()->assertJsonPath('total', 0);
+        $this->getJson('/api/sc5010?cliente_num=00')->assertOk()->assertJsonPath('total', 3);
         $this->getJson('/api/sc5010?cliente_num=009999')->assertOk()->assertJsonPath('total', 1);
-        $this->getJson('/api/sc5010?cliente_num=3426')->assertOk()->assertJsonPath('total', 0);
+        $this->getJson('/api/sc5010?cliente_num=%25')->assertOk()->assertJsonPath('total', 0);
+        $this->getJson('/api/sc5010?cliente_num=3426')->assertOk()->assertJsonPath('total', 2);
     }
 }
