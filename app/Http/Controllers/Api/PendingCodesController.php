@@ -13,7 +13,7 @@ class PendingCodesController extends Controller
 {
     public function index(Request $request)
     {
-        abort_unless(in_array($request->user()->role, ['admin', 'control', 'operador'], true), 403);
+        abort_unless(in_array($request->user()->role, ['admin', 'control', 'operador', 'verificador'], true), 403);
         $request->validate(['document_id' => 'sometimes|integer|min:1']);
         $rows = collect();
         $active = \App\Services\DocumentWorkflow::activeDocuments();

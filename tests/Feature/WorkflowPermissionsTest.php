@@ -23,7 +23,7 @@ class WorkflowPermissionsTest extends WorkflowTestCase
                 $this->getJson('/api/pending-codes')->assertOk();
                 $this->getJson('/api/documents?scope=verification')->assertForbidden();
             } else {
-                $this->getJson('/api/pending-codes')->assertForbidden();
+                $this->getJson('/api/pending-codes')->assertOk();
                 $this->getJson('/api/documents?scope=verification')->assertOk();
             }
             $this->getJson('/api/documents/'.$document->id)->assertOk();

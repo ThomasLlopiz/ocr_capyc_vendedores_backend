@@ -102,6 +102,12 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/reports/entered-orders', [\App\Http\Controllers\Api\EnteredOrdersReportController::class, 'index'])->middleware(RequireRole::class.':admin,control,vendedor');
     Route::get('/reports/entered-orders/export', [\App\Http\Controllers\Api\EnteredOrdersReportController::class, 'export'])->middleware(RequireRole::class.':admin,control,vendedor');
 
+    Route::middleware(RequireRole::class.':admin,control,vendedor,verificador')->group(function () {
+        Route::get('/generated-csv', [\App\Http\Controllers\Api\GeneratedCsvController::class, 'index']);
+        Route::get('/generated-csv/{filial}/{number}/export', [\App\Http\Controllers\Api\GeneratedCsvController::class, 'export']);
+        Route::get('/generated-csv/{filial}/{number}/pdf', [\App\Http\Controllers\Api\GeneratedCsvController::class, 'pdf']);
+    });
+
     // --- SC5/SC6 (para Ordenes.jsx) ---
     Route::post('/orders/{filial}/{number}/archive-pdf', [SC5010Controller::class, 'archivePdf'])->middleware(RequireRole::class.':admin,control,vendedor');
     Route::get('/orders/{filial}/{number}/totvs', [SC5010Controller::class, 'totvsStatus'])->name('orders.totvs')->middleware(RequireRole::class.':admin,control,vendedor');

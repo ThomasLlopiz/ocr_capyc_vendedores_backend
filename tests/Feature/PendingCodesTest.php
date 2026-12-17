@@ -43,7 +43,7 @@ class PendingCodesTest extends WorkflowTestCase
     public function test_pending_list_permissions(): void
     {
         $this->asRole('verificador');
-        $this->getJson('/api/pending-codes')->assertForbidden();
+        $this->getJson('/api/pending-codes')->assertOk();
         $this->asRole('vendedor');
         $this->getJson('/api/pending-codes')->assertForbidden();
     }

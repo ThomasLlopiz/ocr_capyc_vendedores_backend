@@ -54,8 +54,8 @@ class EspacioTrabajoController extends Controller
             return;
         }
         if (in_array($this->role($request), ['operador', 'verificador'], true)) {
-            $allowed = $this->role($request) === 'operador' ? 'codes' : 'verification';
-            abort_unless(DocumentWorkflow::stage($document) === $allowed, 403, 'El documento pertenece a otra etapa.');
+            $allowed = $this->role($request) === 'operador' ? ['codes'] : ['codes', 'verification'];
+            abort_unless(in_array(DocumentWorkflow::stage($document), $allowed, true), 403, 'El documento pertenece a otra etapa.');
 
             return;
         }
@@ -98,7 +98,7 @@ class EspacioTrabajoController extends Controller
         $target = in_array($scope, ['seller', 'verification'], true) ? 'verification' : ($scope === 'codes' ? 'codes' : 'ocr');
         $roles = match ($target) {
             'ocr' => ['admin', 'control'],
-            'codes' => ['admin', 'control', 'operador'],
+            'codes' => ['admin', 'control', 'operador', 'verificador'],
             default => ['admin', 'control', 'verificador', 'vendedor'],
         };
         abort_unless(in_array($role, $roles, true), 403);
@@ -280,7 +280,10 @@ class EspacioTrabajoController extends Controller
     public function advance(Request $request, DocumentoOcr $document)
     {
         $this->canView($request, $document);
-        abort_unless(in_array($this->role($request), ['admin', 'control', 'operador'], true), 403);
+        abort_unless(in_array($this->role($request), ['admin', 'control', 'operador', 'verificador'], true), 403);
+        if ($this->role($request) === 'verificador') {
+            abort_unless(DocumentWorkflow::stage($document) === 'codes', 403);
+        }
 
         return DB::connection('ocr_capyc_vendedores')->transaction(function () use ($request, $document) {
             $document = DocumentoOcr::on('ocr_capyc_vendedores')->whereKey($document->id)->lockForUpdate()->firstOrFail();
