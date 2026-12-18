@@ -17,16 +17,16 @@ class WorkflowStageAdjustmentsTest extends WorkflowTestCase
         Cache::flush();
     }
 
-    public function test_advance_requires_only_five_ocr_headers_and_codes_stage_rejects_unresolved_products(): void
+    public function test_advance_requires_six_ocr_headers_and_codes_stage_rejects_unresolved_products(): void
     {
         $control = $this->asRole('control');
         $doc = $this->document([['Codigo' => 'UNKNOWN', 'cant.' => 1]]);
-        $doc->update(['extracted' => array_replace($doc->extracted, ['oc_cliente' => '', '_workflow_stage' => 'ocr'])]);
+        $doc->update(['extracted' => array_replace($doc->extracted, ['oc_cliente' => 'TEST-OC', '_workflow_stage' => 'ocr'])]);
         $this->postJson('/api/documents/'.$doc->id.'/advance')->assertOk()->assertJsonPath('workflow_stage', 'codes');
         $this->asRole('operador');
         $this->postJson('/api/documents/'.$doc->id.'/advance')->assertUnprocessable();
         $this->assertSame('codes', $doc->fresh()->extracted['_workflow_stage']);
-        foreach (['empresa', 'codigo', 'tienda', 'filial', 'vendedor'] as $field) {
+        foreach (['empresa', 'codigo', 'tienda', 'filial', 'vendedor', 'oc_cliente'] as $field) {
             $this->actingAs($control);
             $missing = $this->document([$this->verifiedArticle()]);
             $missing->update(['extracted' => array_replace($missing->extracted, ['_workflow_stage' => 'ocr', $field => ''])]);
@@ -38,7 +38,7 @@ class WorkflowStageAdjustmentsTest extends WorkflowTestCase
     public function test_ocr_header_rejects_whitespace_zero_values_and_unknown_branches_before_any_change(): void
     {
         $this->asRole('control');
-        foreach ([['empresa', '   '], ['codigo', ' 000000 '], ['tienda', '  '], ['vendedor', '000000'], ['vendedor', true], ['filial', '010105'], ['filial', '0']] as [$field, $value]) {
+        foreach ([['empresa', '   '], ['codigo', ' 000000 '], ['tienda', '  '], ['vendedor', '000000'], ['vendedor', true], ['filial', '010105'], ['filial', '0'], ['oc_cliente', '   '], ['oc_cliente', '000'], ['oc_cliente', str_repeat('A', 91)]] as [$field, $value]) {
             $doc = $this->document([['Codigo' => 'UNKNOWN', 'cant.' => 1]]);
             $doc->update(['extracted' => array_replace($doc->extracted, ['_workflow_stage' => 'ocr', $field => $value])]);
             $before = $doc->fresh()->getAttributes();
@@ -47,12 +47,12 @@ class WorkflowStageAdjustmentsTest extends WorkflowTestCase
         }
     }
 
-    public function test_both_permitted_branches_allow_unresolved_codes_to_advance_without_customer_purchase_order(): void
+    public function test_both_permitted_branches_allow_unresolved_codes_to_advance_with_customer_purchase_order(): void
     {
         $this->asRole('control');
         foreach (['010103', '010104'] as $branch) {
             $doc = $this->document([['Codigo' => 'UNKNOWN', 'cant.' => 1]]);
-            $doc->update(['extracted' => array_replace($doc->extracted, ['_workflow_stage' => 'ocr', 'filial' => $branch, 'oc_cliente' => ''])]);
+            $doc->update(['extracted' => array_replace($doc->extracted, ['_workflow_stage' => 'ocr', 'filial' => $branch, 'oc_cliente' => 'TEST-OC'])]);
             $this->postJson('/api/documents/'.$doc->id.'/advance')->assertOk()->assertJsonPath('workflow_stage', 'codes');
         }
     }

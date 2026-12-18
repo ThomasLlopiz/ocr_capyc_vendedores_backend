@@ -2,11 +2,11 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Helpers\Totvs;
 use App\Http\Controllers\Controller;
 use App\Models\ConfiguracionOcr;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\Rule;
 
 class ConfiguracionOcrController extends Controller
 {
@@ -26,7 +26,7 @@ class ConfiguracionOcrController extends Controller
     {
         return response()->json([
             'data' => collect(ConfiguracionOcr::FORMATOS_NUMERICOS)
-                ->map(fn($label, $value) => ['value' => $value, 'label' => $label])
+                ->map(fn ($label, $value) => ['value' => $value, 'label' => $label])
                 ->values(),
         ]);
     }
@@ -40,12 +40,13 @@ class ConfiguracionOcrController extends Controller
                 return response()->json(['data' => []]);
             }
 
-            $term = '%' . strtoupper($q) . '%';
+            $term = Totvs::binding('%'.mb_strtoupper($q, 'UTF-8').'%');
 
             $rows = DB::connection('totvs')
                 ->table('sa1010')
                 ->select(['a1_filial', 'a1_cod', 'a1_loja', 'a1_nome', 'a1_nreduz', 'a1_cgc', 'a1_vend'])
                 ->where('r_e_c_d_e_l_', 0)
+                ->whereRaw("TRIM(COALESCE(d_e_l_e_t_, '')) <> ?", ['*'])
                 ->where(function ($w) {
                     $w->whereNull('a1_msblql')
                         ->orWhereRaw("TRIM(a1_msblql) <> '1'");
@@ -59,14 +60,16 @@ class ConfiguracionOcrController extends Controller
                 ->limit(50)
                 ->get();
 
-            return response()->json(['data' => $rows]);
+            return response()->json(['data' => Totvs::collection($rows)]);
         } catch (\Throwable $e) {
             \Log::error('buscarEmpresas FAIL', [
                 'message' => $e->getMessage(),
             ]);
+
             return response()->json(['message' => $e->getMessage()], 500);
         }
     }
+
     /** Crear configuración. */
     public function store(Request $request)
     {

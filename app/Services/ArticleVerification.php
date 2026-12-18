@@ -31,9 +31,6 @@ class ArticleVerification
     {
         $issues = [];
         $fields = ['empresa' => 'empresa', 'codigo' => 'código de cliente', 'tienda' => 'tienda', 'filial' => 'filial', 'vendedor' => 'vendedor comercial', 'oc_cliente' => 'OC del cliente'];
-        if ($ocrAdvance) {
-            unset($fields['oc_cliente']);
-        }
         $limits = ['empresa' => 255, 'codigo' => 30, 'tienda' => 9, 'vendedor' => 6, 'oc_cliente' => 90];
         foreach ($fields as $field => $label) {
             $raw = $data[$field] ?? null;

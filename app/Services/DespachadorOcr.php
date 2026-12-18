@@ -3,8 +3,8 @@
 namespace App\Services;
 
 use App\Models\ConfiguracionOcr;
-use App\Models\EjecucionOcr;
 use App\Models\DocumentoOcr;
+use App\Models\EjecucionOcr;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Process\Process;
 
@@ -14,7 +14,7 @@ class DespachadorOcr
     {
         $pdfPath = $document->pdfAbsolutePath();
 
-        if (!is_file($pdfPath)) {
+        if (! is_file($pdfPath)) {
             throw new \RuntimeException("PDF no encontrado en: {$pdfPath}");
         }
 
@@ -37,7 +37,7 @@ class DespachadorOcr
         ]);
 
         try {
-            $result = $this->ejecutarCli($pdfPath, $configs);
+            $result = $this->ejecutarCli($pdfPath, $configs, $document->original_name);
             $result['_processed_at'] = now()->toIso8601String();
             $result['_workflow_stage'] = 'ocr';
 
@@ -73,7 +73,7 @@ class DespachadorOcr
             ->where('active', true)
             ->orderByDesc('priority')
             ->get()
-            ->map(fn(ConfiguracionOcr $c) => $this->formatearParaCli($c))
+            ->map(fn (ConfiguracionOcr $c) => $this->formatearParaCli($c))
             ->all();
     }
 
@@ -109,53 +109,53 @@ class DespachadorOcr
         ];
     }
 
-    private function ejecutarCli(string $pdfPath, array $configs): array
+    private function ejecutarCli(string $pdfPath, array $configs, string $originalName): array
     {
         // ← LEER DE CONFIG (no hardcodear)
         $python = config('ocr.python_bin');
         $script = config('ocr.cli_path');
         $timeout = (int) config('ocr.timeout', 120);
 
-        if (!is_file($python)) {
+        if (! is_file($python)) {
             throw new \RuntimeException(
-                "Python no encontrado en: {$python}\n" .
-                "PHP corre como: " . get_current_user() . "\n" .
-                "Verificá OCR_PYTHON_BIN en .env"
+                "Python no encontrado en: {$python}\n".
+                'PHP corre como: '.get_current_user()."\n".
+                'Verificá OCR_PYTHON_BIN en .env'
             );
         }
 
-        if (!is_file($script)) {
+        if (! is_file($script)) {
             throw new \RuntimeException(
-                "ocr_cli.py no encontrado en: {$script}\n" .
-                "Verificá OCR_CLI_PATH en .env"
+                "ocr_cli.py no encontrado en: {$script}\n".
+                'Verificá OCR_CLI_PATH en .env'
             );
         }
 
         $process = new Process([$python, $script, $pdfPath]);
         $process->setTimeout($timeout);
         $process->setInput(json_encode($configs, JSON_UNESCAPED_UNICODE));
-        $process->setEnv(['TESSERACT_BINARY' => config('ocr.tesseract_bin')]);
+        $process->setEnv(['TESSERACT_BINARY' => config('ocr.tesseract_bin'), 'OCR_ORIGINAL_FILENAME' => $originalName]);
         $process->run();
 
-        if (!$process->isSuccessful()) {
+        if (! $process->isSuccessful()) {
             $stderr = trim($process->getErrorOutput());
             $stdout = trim($process->getOutput());
-            throw new \RuntimeException('OCR falló: ' . ($stderr ?: $stdout ?: 'Sin salida'));
+            throw new \RuntimeException('OCR falló: '.($stderr ?: $stdout ?: 'Sin salida'));
         }
 
         $output = trim($process->getOutput());
         $data = json_decode($output, true);
 
-        if (!is_array($data)) {
-            throw new \RuntimeException('OCR devolvió JSON inválido: ' . mb_substr($output, 0, 500));
+        if (! is_array($data)) {
+            throw new \RuntimeException('OCR devolvió JSON inválido: '.mb_substr($output, 0, 500));
         }
 
-        if (empty($data['articulos']) || !is_array($data['articulos'])) {
+        if (empty($data['articulos']) || ! is_array($data['articulos'])) {
             $diag = $data['diagnostico'] ?? [];
             throw new \RuntimeException(
                 'OCR no extrajo artículos. Diagnóstico: '
-                . json_encode($diag, JSON_UNESCAPED_UNICODE)
-                . ' | Raw: ' . mb_substr($output, 0, 500)
+                .json_encode($diag, JSON_UNESCAPED_UNICODE)
+                .' | Raw: '.mb_substr($output, 0, 500)
             );
         }
 
@@ -180,7 +180,7 @@ class DespachadorOcr
             ->where('active', true)
             ->orderBy('id')
             ->get(['id', 'version'])
-            ->map(fn($c) => "{$c->id}:{$c->version}")
+            ->map(fn ($c) => "{$c->id}:{$c->version}")
             ->implode('|');
 
         return hash('sha256', $activas);
